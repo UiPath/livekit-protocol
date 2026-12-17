@@ -270,6 +270,43 @@ func SelectDispatchRule(rules []*livekit.SIPDispatchRuleInfo, req *rpc.EvaluateS
 	return ValidateDispatchRulesIter(iters.Slice(rules), opts...)
 }
 
+// DefaultMaxRoomNameLength is the default limit of the server for a room name, in bytes.
+const DefaultMaxRoomNameLength = 256
+
+type evaluateDispatchRuleOpts struct {
+	MaxRoomNameLength int
+}
+
+type EvaluateDispatchRuleOpt func(opt *evaluateDispatchRuleOpts)
+
+// WithMaxRoomNameLength sets the limit for the room name that a dispatch rule builds, in bytes.
+// Use the limit of the server that the call joins. Zero or less means no limit.
+// The default is DefaultMaxRoomNameLength.
+func WithMaxRoomNameLength(n int) EvaluateDispatchRuleOpt {
+	return func(opt *evaluateDispatchRuleOpts) {
+		opt.MaxRoomNameLength = n
+	}
+}
+
+// noRoomNameLimit is the limit that fitRoomNumber takes when the room name has no limit.
+const noRoomNameLimit = math.MaxInt
+
+// fitRoomNumber returns num for use in a room name, in at most limit bytes.
+// The user part of a SIP URI has no length limit, and some carriers put long data in it.
+// A long num is cut, and a hash of the full value keeps the result unique.
+func fitRoomNumber(num string, limit int) string {
+	// hashHexLen is the length of the hash suffix in hex characters: 2 for each byte of the hash.
+	const hashHexLen = 16
+	if len(num) <= limit || limit <= hashHexLen {
+		// It fits, or there is no space to shorten it in a useful way.
+		return num
+	}
+	h := sha256.Sum256([]byte(num))
+	// The cut can split a multi-byte character.
+	head := strings.ToValidUTF8(num[:limit-hashHexLen-1], "")
+	return head + "_" + hex.EncodeToString(h[:hashHexLen/2])
+}
+
 // GetPinAndRoom returns a room name/prefix and the pin for a dispatch rule. Just a convenience wrapper.
 func GetPinAndRoom(info *livekit.SIPDispatchRuleInfo) (room, pin string, err error) {
 	// TODO: Could probably add methods on SIPDispatchRuleInfo struct instead.
@@ -428,19 +465,23 @@ func filterInvalidAddrMasks(masks []string) []string {
 	return out
 }
 
-func matchAddrMask(ip netip.Addr, mask string) bool {
-	if !strings.Contains(mask, "/") {
-		expIP, err := netip.ParseAddr(mask)
+func parseIPMask(mask string) (netip.Prefix, bool) {
+	addr, bits, hasBits := strings.Cut(mask, "/")
+	if strings.HasPrefix(addr, "[") && strings.HasSuffix(addr, "]") {
+		addr = addr[1 : len(addr)-1]
+	}
+	if !hasBits {
+		ip, err := netip.ParseAddr(addr)
 		if err != nil {
-			return false
+			return netip.Prefix{}, false
 		}
-		return ip == expIP
+		return netip.PrefixFrom(ip, ip.BitLen()), true
 	}
-	pref, err := netip.ParsePrefix(mask)
+	pref, err := netip.ParsePrefix(fmt.Sprintf("%s/%s", addr, bits))
 	if err != nil {
-		return false
+		return netip.Prefix{}, false
 	}
-	return pref.Contains(ip)
+	return pref, true
 }
 
 func matchAddrMasks(addr string, host string, masks []string) bool {
@@ -453,11 +494,42 @@ func matchAddrMasks(addr string, host string, masks []string) bool {
 		return true
 	}
 	for _, mask := range masks {
-		if mask == host || matchAddrMask(ip, mask) {
+		if pref, ok := parseIPMask(mask); ok {
+			// IP masks must only match the source IP, never the (spoofable) From host.
+			if pref.Contains(ip) {
+				return true
+			}
+		} else if mask == host {
 			return true
 		}
 	}
 	return false
+}
+
+// matchAddrMasksStrict is like matchAddrMasks, but only matches the source IP against entries that pass
+// inbound trunk address validation.
+func matchAddrMasksStrict(addr string, masks []string) bool {
+	if len(masks) == 0 {
+		return true
+	}
+	ip, err := netip.ParseAddr(addr)
+	if err != nil {
+		return false
+	}
+	ip = ip.Unmap()
+	for _, mask := range masks {
+		if pref, err := livekit.ParseSIPAllowedAddress(mask); err == nil && pref.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func (opt *matchTrunkOpts) matchAddresses(call *rpc.SIPCall, masks []string) bool {
+	if opt.StrictAddresses {
+		return matchAddrMasksStrict(call.SourceIp, masks)
+	}
+	return matchAddrMasks(call.SourceIp, call.From.Host, masks)
 }
 
 func matchNumbers(num string, allowed []string) bool {
@@ -543,7 +615,7 @@ func MatchTrunkDetailed(it iters.Iter[*livekit.SIPInboundTrunkInfo], call *rpc.S
 				continue
 			}
 		}
-		if !matchAddrMasks(call.SourceIp, call.From.Host, tr.AllowedAddresses) {
+		if !opt.matchAddresses(call, tr.AllowedAddresses) {
 			if !opt.Filtered(tr, TrunkFilteredSourceAddressDisallowed) {
 				continue
 			}
@@ -600,10 +672,11 @@ func MatchTrunkDetailed(it iters.Iter[*livekit.SIPInboundTrunkInfo], call *rpc.S
 }
 
 type matchTrunkOpts struct {
-	AllowConflicts bool
-	Filtered       TrunkFilteredFunc
-	Conflict       TrunkConflictFunc
-	Replace        TrunkReplaceFunc
+	AllowConflicts  bool
+	StrictAddresses bool
+	Filtered        TrunkFilteredFunc
+	Conflict        TrunkConflictFunc
+	Replace         TrunkReplaceFunc
 }
 
 func (opt *matchTrunkOpts) defaults() {
@@ -640,6 +713,19 @@ type TrunkFilteredFunc func(tr *livekit.SIPInboundTrunkInfo, reason TrunkFiltere
 func WithTrunkFiltered(fnc TrunkFilteredFunc) MatchTrunkOpt {
 	return func(opt *matchTrunkOpts) {
 		opt.Filtered = fnc
+	}
+}
+
+// WithStrictAddressMatching only matches the call's source IP against allowed_addresses entries
+// that are valid IP addresses or CIDR blocks.
+//
+// By default, entries with invalid characters are ignored (a trunk whose entries are all invalid allows any address),
+// other non-IP entries are matched against the (spoofable) From host, and calls with an invalid source IP are allowed.
+// With this option, invalid entries never match, the From host is never used, and calls with an invalid source IP
+// do not match any trunk with a non-empty allowed_addresses list.
+func WithStrictAddressMatching() MatchTrunkOpt {
+	return func(opt *matchTrunkOpts) {
+		opt.StrictAddresses = true
 	}
 }
 
@@ -762,6 +848,7 @@ func MatchDispatchRuleIter(trunk *livekit.SIPInboundTrunkInfo, rules iters.Iter[
 		specificRuleCnt int
 		defaultRule     *livekit.SIPDispatchRuleInfo
 		defaultRuleCnt  int
+		totalRuleCnt    int // before any filtering
 	)
 	noPin := req.NoPin
 	sentPin := req.GetPin()
@@ -772,10 +859,11 @@ func MatchDispatchRuleIter(trunk *livekit.SIPInboundTrunkInfo, rules iters.Iter[
 		} else if err != nil {
 			return nil, err
 		}
-		if len(info.InboundNumbers) != 0 && !slices.Contains(info.InboundNumbers, req.CallingNumber) {
+		totalRuleCnt++
+		if !matchNumbers(req.CallingNumber, info.InboundNumbers) {
 			continue
 		}
-		if len(info.Numbers) != 0 && !slices.Contains(info.Numbers, req.CalledNumber) {
+		if !matchNumbers(req.CalledNumber, info.Numbers) {
 			continue
 		}
 		_, rulePin, err := GetPinAndRoom(info)
@@ -821,7 +909,7 @@ func MatchDispatchRuleIter(trunk *livekit.SIPInboundTrunkInfo, rules iters.Iter[
 		}
 	}
 	if specificRuleCnt == 0 && defaultRuleCnt == 0 {
-		err := &ErrNoDispatchMatched{NoRules: true, NoTrunks: trunk == nil, CalledNumber: req.CalledNumber}
+		err := &ErrNoDispatchMatched{NoRules: totalRuleCnt == 0, NoTrunks: trunk == nil, CalledNumber: req.CalledNumber}
 		return nil, twirp.WrapError(twirp.NewErrorf(twirp.FailedPrecondition, "%s", err.Error()), err)
 	}
 	if specificRule != nil {
@@ -850,9 +938,20 @@ func InboundTrunkAuthPrompt(trunk *livekit.SIPInboundTrunkInfo) (*rpc.GetSIPTrun
 }
 
 // EvaluateDispatchRule checks a selected Dispatch Rule against the provided request.
-func EvaluateDispatchRule(projectID string, trunk *livekit.SIPInboundTrunkInfo, rule *livekit.SIPDispatchRuleInfo, req *rpc.EvaluateSIPDispatchRulesRequest) (*rpc.EvaluateSIPDispatchRulesResponse, error) {
+func EvaluateDispatchRule(projectID string, trunk *livekit.SIPInboundTrunkInfo, rule *livekit.SIPDispatchRuleInfo, req *rpc.EvaluateSIPDispatchRulesRequest, opts ...EvaluateDispatchRuleOpt) (*rpc.EvaluateSIPDispatchRulesResponse, error) {
 	if rule == nil {
 		return nil, errors.New("no dispatch rule")
+	}
+	opt := evaluateDispatchRuleOpts{MaxRoomNameLength: DefaultMaxRoomNameLength}
+	for _, fnc := range opts {
+		fnc(&opt)
+	}
+	// numLimit returns the space for the number in a room name with this prefix and suffix.
+	numLimit := func(pref, suffix string) int {
+		if opt.MaxRoomNameLength <= 0 {
+			return noRoomNameLimit
+		}
+		return opt.MaxRoomNameLength - len(pref) - len(suffix)
 	}
 	trunk.Upgrade()
 	rule.Upgrade()
@@ -933,21 +1032,23 @@ func EvaluateDispatchRule(projectID string, trunk *livekit.SIPInboundTrunkInfo, 
 		// TODO: Remove "_" if the prefix is empty for consistency with Callee dispatch rule.
 		// TODO: Do we need to escape specific characters in the number?
 		// TODO: Include actual SIP call ID in the room name?
-		room = from
-		if pref := rule.DispatchRuleIndividual.GetRoomPrefix(); pref != "" {
-			room = pref + "_" + from
+		var pref, suffix string
+		if p := rule.DispatchRuleIndividual.GetRoomPrefix(); p != "" {
+			pref = p + "_"
 		}
 		if !rule.DispatchRuleIndividual.NoRandomness {
-			room += "_" + guid.New("")
+			suffix = "_" + guid.New("")
 		}
+		room = pref + fitRoomNumber(from, numLimit(pref, suffix)) + suffix
 	case *livekit.SIPDispatchRule_DispatchRuleCallee:
-		room = to
-		if pref := rule.DispatchRuleCallee.GetRoomPrefix(); pref != "" {
-			room = pref + "_" + to
+		var pref, suffix string
+		if p := rule.DispatchRuleCallee.GetRoomPrefix(); p != "" {
+			pref = p + "_"
 		}
 		if rule.DispatchRuleCallee.Randomize {
-			room += "_" + guid.New("")
+			suffix = "_" + guid.New("")
 		}
+		room = pref + fitRoomNumber(to, numLimit(pref, suffix)) + suffix
 	}
 	attrs[livekit.AttrSIPDispatchRuleID] = rule.GetSipDispatchRuleId()
 	resp := &rpc.EvaluateSIPDispatchRulesResponse{
@@ -961,7 +1062,7 @@ func EvaluateDispatchRule(projectID string, trunk *livekit.SIPInboundTrunkInfo, 
 		ParticipantMetadata:   rule.GetMetadata(),
 		ParticipantAttributes: attrs,
 		RoomPreset:            rule.GetRoomPreset(),
-		RoomConfig:            rule.GetRoomConfig(),
+		RoomConfig:            rule.RoomConfigForCall(),
 		MediaEncryption:       enc,
 		Media:                 mediaConf,
 	}

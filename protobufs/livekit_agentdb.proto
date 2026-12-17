@@ -38,7 +38,7 @@ message AgentDB {
   }
 
   message CreateResponse {
-    string database_id = 1;      // "DB_..."
+    string database_id = 1;      // "DB_..." for a standalone database, the thread id ("AT_...") for a thread's
     google.protobuf.Timestamp expires_at = 2;
   }
 
@@ -83,7 +83,15 @@ message AgentDB {
 
   // Data plane: one WebSocket per database, one message per frame, correlated
   // by a client-chosen request_id. Result batches are paced by Credit, so the
-  // server never sends more un-consumed batches than granted.
+  // server never sends more un-consumed batches than granted. A frame is at
+  // most 16 MiB, both ways.
+  //
+  // Compression: an exec, query or batch, or a column batch, whose
+  // serialization is 1 KiB or more may be sent as `zstd` (CompressedRequest,
+  // CompressedAnswer), beside its request_id. Decompressed, it is at most
+  // 16 MiB too. Nothing else is ever compressed. The Hello never is: it
+  // carries the token, and a compressed secret beside data an attacker
+  // influences leaks through the frame's length (CRIME).
   message Wire {
     message ClientMessage {
       uint32 request_id = 1;
@@ -98,6 +106,10 @@ message AgentDB {
         Cancel cancel = 9;
         Credit credit = 10;
         Ping ping = 11;
+        // A CompressedRequest: a zstd frame whose header records the
+        // decompressed size. A reader checks that size against its limit
+        // before allocating, decompresses, then parses the CompressedRequest.
+        bytes zstd = 12;
       }
     }
 
@@ -111,7 +123,25 @@ message AgentDB {
         Done done = 6;
         Error error = 7;
         Pong pong = 8;
+        // A CompressedAnswer: a zstd frame whose header records the
+        // decompressed size. A reader checks that size against its limit
+        // before allocating, decompresses, then parses the CompressedAnswer.
+        bytes zstd = 10;
       }
+    }
+
+    // What ClientMessage.zstd decompresses to.
+    message CompressedRequest {
+      oneof message {
+        Statement exec = 1;
+        Statement query = 2;
+        Batch batch = 3;
+      }
+    }
+
+    // What ServerMessage.zstd decompresses to.
+    message CompressedAnswer {
+      ColumnBatch column_batch = 1;
     }
 
     enum QueryLang {
@@ -146,6 +176,8 @@ message AgentDB {
       repeated Statement statements = 1;
     }
 
+    // Unsupported: a request is one transaction and none spans requests, so
+    // these are refused. Send the statements as one Batch.
     message Begin {}
     message Commit {}
     message Rollback {}
@@ -167,6 +199,7 @@ message AgentDB {
     message Hello {
       string token = 1 [(logger.sensitivity) = SENSITIVITY_SECRET];
       string database_id = 2;
+      string client_version = 4;
     }
 
     message HelloOk {
@@ -221,9 +254,13 @@ message AgentDB {
       uint64 total_rows = 2;
     }
 
+    // A failed request. The server's table of codes says, for each, whether
+    // the request may have applied and whether it may be sent again: a client
+    // branches on code alone. Name and description are for people.
     message Error {
-      string code = 1;             // stable, machine-readable
-      string message = 2;
+      uint32 code = 3;
+      string name = 1;
+      string description = 2;
     }
   }
 }

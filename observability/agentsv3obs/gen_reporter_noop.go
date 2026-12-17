@@ -144,6 +144,10 @@ func (r *noopWorkerReporter) ReportCPU(v int64)                                 
 func (r *noopWorkerReporter) ReportCPULimit(v int64)                              {}
 func (r *noopWorkerReporter) ReportMem(v int64)                                   {}
 func (r *noopWorkerReporter) ReportMemLimit(v int64)                              {}
+func (r *noopWorkerReporter) ReportDisk(v int64)                                  {}
+func (r *noopWorkerReporter) ReportDiskLimit(v int64)                             {}
+func (r *noopWorkerReporter) ReportCPUPeriods(v uint32)                           {}
+func (r *noopWorkerReporter) ReportCPUThrottledPeriods(v uint32)                  {}
 func (r *noopWorkerReporter) ReportRegion(v string)                               {}
 func (r *noopWorkerReporter) ReportVersion(v string)                              {}
 func (r *noopWorkerReporter) ReportSdkVersion(v string)                           {}
@@ -161,20 +165,24 @@ func (t *noopWorkerTx) Deployment() DeploymentTx {
 	return &noopDeploymentTx{}
 }
 
-func (t *noopWorkerTx) ReportLoad(v float32)        {}
-func (t *noopWorkerTx) ReportStatus(v WorkerStatus) {}
-func (t *noopWorkerTx) ReportStartTime(v time.Time) {}
-func (t *noopWorkerTx) ReportEndTime(v time.Time)   {}
-func (t *noopWorkerTx) ReportJobsCurrent(v uint32)  {}
-func (t *noopWorkerTx) ReportLive(v uint8)          {}
-func (t *noopWorkerTx) ReportCPU(v int64)           {}
-func (t *noopWorkerTx) ReportCPULimit(v int64)      {}
-func (t *noopWorkerTx) ReportMem(v int64)           {}
-func (t *noopWorkerTx) ReportMemLimit(v int64)      {}
-func (t *noopWorkerTx) ReportRegion(v string)       {}
-func (t *noopWorkerTx) ReportVersion(v string)      {}
-func (t *noopWorkerTx) ReportSdkVersion(v string)   {}
-func (t *noopWorkerTx) ReportState(v WorkerState)   {}
+func (t *noopWorkerTx) ReportLoad(v float32)               {}
+func (t *noopWorkerTx) ReportStatus(v WorkerStatus)        {}
+func (t *noopWorkerTx) ReportStartTime(v time.Time)        {}
+func (t *noopWorkerTx) ReportEndTime(v time.Time)          {}
+func (t *noopWorkerTx) ReportJobsCurrent(v uint32)         {}
+func (t *noopWorkerTx) ReportLive(v uint8)                 {}
+func (t *noopWorkerTx) ReportCPU(v int64)                  {}
+func (t *noopWorkerTx) ReportCPULimit(v int64)             {}
+func (t *noopWorkerTx) ReportMem(v int64)                  {}
+func (t *noopWorkerTx) ReportMemLimit(v int64)             {}
+func (t *noopWorkerTx) ReportDisk(v int64)                 {}
+func (t *noopWorkerTx) ReportDiskLimit(v int64)            {}
+func (t *noopWorkerTx) ReportCPUPeriods(v uint32)          {}
+func (t *noopWorkerTx) ReportCPUThrottledPeriods(v uint32) {}
+func (t *noopWorkerTx) ReportRegion(v string)              {}
+func (t *noopWorkerTx) ReportVersion(v string)             {}
+func (t *noopWorkerTx) ReportSdkVersion(v string)          {}
+func (t *noopWorkerTx) ReportState(v WorkerState)          {}
 
 type noopJobReporter struct{}
 
@@ -186,6 +194,8 @@ func (r *noopJobReporter) RegisterFunc(f func(ts time.Time, tx JobTx) bool) {}
 func (r *noopJobReporter) Tx(f func(JobTx))                                 {}
 func (r *noopJobReporter) TxAt(ts time.Time, f func(JobTx))                 {}
 func (r *noopJobReporter) ReportRoomSessionID(v string)                     {}
+func (r *noopJobReporter) ReportThreadID(v string)                          {}
+func (r *noopJobReporter) ReportSessionChannel(v string)                    {}
 func (r *noopJobReporter) ReportKind(v JobKind)                             {}
 func (r *noopJobReporter) ReportWorkerKind(v WorkerKind)                    {}
 func (r *noopJobReporter) ReportStatus(v JobStatus)                         {}
@@ -196,6 +206,14 @@ func (r *noopJobReporter) ReportStartTime(v time.Time)                      {}
 func (r *noopJobReporter) ReportEndTime(v time.Time)                        {}
 func (r *noopJobReporter) ReportJoinLatency(v uint32)                       {}
 func (r *noopJobReporter) ReportSIPInviteLatency(v uint32)                  {}
+func (r *noopJobReporter) ReportUserArrivedAt(v time.Time)                  {}
+func (r *noopJobReporter) ReportJoinOutcome(v JoinOutcome)                  {}
+func (r *noopJobReporter) ReportLatencyScope(v LatencyScope)                {}
+func (r *noopJobReporter) ReportOrigin(v JoinOrigin)                        {}
+func (r *noopJobReporter) ReportDispatchTrigger(v DispatchTrigger)          {}
+func (r *noopJobReporter) ReportAttempts(v uint8)                           {}
+func (r *noopJobReporter) ReportTotalLatencyMs(v uint32)                    {}
+func (r *noopJobReporter) ReportAttributableLatencyMs(v uint32)             {}
 
 type noopJobTx struct{}
 
@@ -203,14 +221,24 @@ func (t *noopJobTx) Worker() WorkerTx {
 	return &noopWorkerTx{}
 }
 
-func (t *noopJobTx) ReportRoomSessionID(v string)    {}
-func (t *noopJobTx) ReportKind(v JobKind)            {}
-func (t *noopJobTx) ReportWorkerKind(v WorkerKind)   {}
-func (t *noopJobTx) ReportStatus(v JobStatus)        {}
-func (t *noopJobTx) ReportDuration(v uint32)         {}
-func (t *noopJobTx) ReportDurationSeconds(v uint32)  {}
-func (t *noopJobTx) ReportDurationMinutes(v uint8)   {}
-func (t *noopJobTx) ReportStartTime(v time.Time)     {}
-func (t *noopJobTx) ReportEndTime(v time.Time)       {}
-func (t *noopJobTx) ReportJoinLatency(v uint32)      {}
-func (t *noopJobTx) ReportSIPInviteLatency(v uint32) {}
+func (t *noopJobTx) ReportRoomSessionID(v string)            {}
+func (t *noopJobTx) ReportThreadID(v string)                 {}
+func (t *noopJobTx) ReportSessionChannel(v string)           {}
+func (t *noopJobTx) ReportKind(v JobKind)                    {}
+func (t *noopJobTx) ReportWorkerKind(v WorkerKind)           {}
+func (t *noopJobTx) ReportStatus(v JobStatus)                {}
+func (t *noopJobTx) ReportDuration(v uint32)                 {}
+func (t *noopJobTx) ReportDurationSeconds(v uint32)          {}
+func (t *noopJobTx) ReportDurationMinutes(v uint8)           {}
+func (t *noopJobTx) ReportStartTime(v time.Time)             {}
+func (t *noopJobTx) ReportEndTime(v time.Time)               {}
+func (t *noopJobTx) ReportJoinLatency(v uint32)              {}
+func (t *noopJobTx) ReportSIPInviteLatency(v uint32)         {}
+func (t *noopJobTx) ReportUserArrivedAt(v time.Time)         {}
+func (t *noopJobTx) ReportJoinOutcome(v JoinOutcome)         {}
+func (t *noopJobTx) ReportLatencyScope(v LatencyScope)       {}
+func (t *noopJobTx) ReportOrigin(v JoinOrigin)               {}
+func (t *noopJobTx) ReportDispatchTrigger(v DispatchTrigger) {}
+func (t *noopJobTx) ReportAttempts(v uint8)                  {}
+func (t *noopJobTx) ReportTotalLatencyMs(v uint32)           {}
+func (t *noopJobTx) ReportAttributableLatencyMs(v uint32)    {}

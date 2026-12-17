@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-const Version_4QOM0E0 = true
+const Version_4A4L618 = true
 
 type KeyResolver interface {
 	Resolve(string)
@@ -96,6 +96,10 @@ type workerReporter interface {
 	ReportCPULimit(v int64)
 	ReportMem(v int64)
 	ReportMemLimit(v int64)
+	ReportDisk(v int64)
+	ReportDiskLimit(v int64)
+	ReportCPUPeriods(v uint32)
+	ReportCPUThrottledPeriods(v uint32)
 	ReportRegion(v string)
 	ReportVersion(v string)
 	ReportSdkVersion(v string)
@@ -118,6 +122,8 @@ type WorkerReporter interface {
 
 type jobReporter interface {
 	ReportRoomSessionID(v string)
+	ReportThreadID(v string)
+	ReportSessionChannel(v string)
 	ReportKind(v JobKind)
 	ReportWorkerKind(v WorkerKind)
 	ReportStatus(v JobStatus)
@@ -128,6 +134,14 @@ type jobReporter interface {
 	ReportEndTime(v time.Time)
 	ReportJoinLatency(v uint32)
 	ReportSIPInviteLatency(v uint32)
+	ReportUserArrivedAt(v time.Time)
+	ReportJoinOutcome(v JoinOutcome)
+	ReportLatencyScope(v LatencyScope)
+	ReportOrigin(v JoinOrigin)
+	ReportDispatchTrigger(v DispatchTrigger)
+	ReportAttempts(v uint8)
+	ReportTotalLatencyMs(v uint32)
+	ReportAttributableLatencyMs(v uint32)
 }
 
 type JobTx interface {

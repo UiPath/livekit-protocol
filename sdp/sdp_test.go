@@ -70,6 +70,86 @@ func TestSDPUtilFunctions(t *testing.T) {
 	require.Equal(t, "0", bundleMid)
 }
 
+func TestExtractICECredential(t *testing.T) {
+	const header = "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n"
+	section := func(port, mid, ufrag, pwd string) string {
+		return "m=audio " + port + " UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\n" +
+			"a=ice-ufrag:" + ufrag + "\r\na=ice-pwd:" + pwd + "\r\na=mid:" + mid + "\r\na=rtpmap:111 opus/48000/2\r\n"
+	}
+
+	tests := []struct {
+		name          string
+		sdp           string
+		expectedUfrag string
+		expectedPwd   string
+		expectedErr   error
+	}{
+		{
+			// a browser gives a rejected section its own credentials in an ICE restart offer
+			name:          "rejected section outside the bundle",
+			sdp:           header + "a=group:BUNDLE 0 2\r\n" + section("9", "0", "new0", "newpwd0") + section("0", "1", "rej1", "rejpwd1") + section("9", "2", "new0", "newpwd0"),
+			expectedUfrag: "new0",
+			expectedPwd:   "newpwd0",
+		},
+		{
+			name:          "bundle-tagged section is not the first",
+			sdp:           header + "a=group:BUNDLE 1 0\r\n" + section("9", "0", "other", "otherpwd") + section("9", "1", "tagged", "taggedpwd"),
+			expectedUfrag: "tagged",
+			expectedPwd:   "taggedpwd",
+		},
+		{
+			name:          "session-level credentials",
+			sdp:           header + "a=group:BUNDLE 0\r\na=ice-ufrag:session\r\na=ice-pwd:sessionpwd\r\n" + section("9", "0", "media", "mediapwd"),
+			expectedUfrag: "session",
+			expectedPwd:   "sessionpwd",
+		},
+		{
+			name:          "first section without bundle",
+			sdp:           header + section("9", "0", "first", "firstpwd") + section("9", "1", "second", "secondpwd"),
+			expectedUfrag: "first",
+			expectedPwd:   "firstpwd",
+		},
+		{
+			name:        "bundle-tagged section without credentials",
+			sdp:         header + "a=group:BUNDLE 1 0\r\n" + section("9", "0", "other", "otherpwd") + "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:1\r\na=rtpmap:111 opus/48000/2\r\n",
+			expectedErr: webrtc.ErrSessionDescriptionMissingIceUfrag,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := (&webrtc.SessionDescription{Type: webrtc.SDPTypeOffer, SDP: tc.sdp}).Unmarshal()
+			require.NoError(t, err)
+
+			ufrag, pwd, err := ExtractICECredential(parsed)
+			require.ErrorIs(t, err, tc.expectedErr)
+			require.Equal(t, tc.expectedUfrag, ufrag)
+			require.Equal(t, tc.expectedPwd, pwd)
+		})
+	}
+}
+
+func TestCodecsFromMediaDescriptionRepeatedFormats(t *testing.T) {
+	sd := webrtc.SessionDescription{
+		Type: webrtc.SDPTypeOffer,
+		SDP:  "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96 97 96 96 97\r\na=mid:0\r\na=rtpmap:96 VP8/90000\r\na=rtpmap:97 H264/90000\r\na=rtcp-fb:96 nack\r\n",
+	}
+	parsed, err := sd.Unmarshal()
+	require.NoError(t, err)
+
+	codecs, err := CodecsFromMediaDescription(parsed.MediaDescriptions[0])
+	require.NoError(t, err)
+	require.Equal(t, []pionsdp.Codec{
+		{PayloadType: 96, Name: "VP8", ClockRate: 90000, RTCPFeedback: []string{"nack"}},
+		{PayloadType: 97, Name: "H264", ClockRate: 90000},
+	}, codecs)
+
+	// a payload type without an rtpmap is an error
+	parsed.MediaDescriptions[0].MediaName.Formats = []string{"96", "98"}
+	_, err = CodecsFromMediaDescription(parsed.MediaDescriptions[0])
+	require.Error(t, err)
+}
+
 func TestSDPFragment(t *testing.T) {
 	fragment := "a=ice-lite\r\na=ice-options:trickle ice2\r\na=group:BUNDLE 0 1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=ice-ufrag:ysXw\r\na=ice-pwd:vw5LmwG4y/e6dPP/zAP9Gp5k\r\na=candidate:1387637174 1 udp 2122260223 192.0.2.1 61764 typ host generation 0 ufrag EsAw network-id 1\r\na=candidate:3471623853 1 udp 2122194687 198.51.100.2 61765 typ host generation 0 ufrag EsAw network-id 2\r\na=candidate:473322822 1 tcp 1518280447 192.0.2.1 9 typ host tcptype active generation 0 ufrag EsAw network-id 1\r\na=candidate:2154773085 1 tcp 1518214911 198.51.100.2 9 typ host tcptype active generation 0 ufrag EsAw network-id 2\r\na=candidate:393455558 0 tcp 1518283007 [2401:4900:633c:959f:2037:680c:7c40:b3db] 9 typ host tcptype active\r\n"
 
@@ -183,6 +263,42 @@ func TestSDPFragment(t *testing.T) {
 	require.NoError(t, err)
 	expectedMarshalledSDPFragment3 := "a=group:BUNDLE 0 1\r\na=ice-options:trickle ice2\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=mid:0\r\na=ice-ufrag:ysXw\r\na=ice-pwd:vw5LmwG4y/e6dPP/zAP9Gp5k\r\na=candidate:1387637174 1 udp 2122260223 192.0.2.1 61764 typ host generation 0 ufrag EsAw network-id 1\r\na=candidate:3471623853 1 udp 2122194687 198.51.100.2 61765 typ host generation 0 ufrag EsAw network-id 2\r\na=candidate:473322822 1 tcp 1518280447 192.0.2.1 9 typ host tcptype active generation 0 ufrag EsAw network-id 1\r\na=candidate:2154773085 1 tcp 1518214911 198.51.100.2 9 typ host tcptype active generation 0 ufrag EsAw network-id 2\r\na=candidate:393455558 0 tcp 1518283007 [2401:4900:633c:959f:2037:680c:7c40:b3db] 9 typ host tcptype active\r\n"
 	require.Equal(t, expectedMarshalledSDPFragment3, marshalledSDPFragment3)
+}
+
+func TestSDPFragmentPatchCandidatesIntoMatchingMidOnly(t *testing.T) {
+	section := func(mid string) string {
+		return "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:" + mid + "\r\na=ice-ufrag:old\r\na=ice-pwd:oldpwd\r\na=candidate:1 1 udp 1 192.0.2.9 9 typ host\r\n"
+	}
+	// the repeated mid 0 must not get a second copy of the candidates
+	sd := webrtc.SessionDescription{
+		Type: webrtc.SDPTypeOffer,
+		SDP:  "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0 1\r\n" + section("0") + section("1") + section("0"),
+	}
+	parsed, err := sd.Unmarshal()
+	require.NoError(t, err)
+
+	fragment := &SDPFragment{}
+	require.NoError(t, fragment.Unmarshal("a=group:BUNDLE 0 1\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=mid:0\r\na=ice-ufrag:new\r\na=ice-pwd:newpwd\r\na=candidate:1 1 udp 2122260223 192.0.2.1 61764 typ host\r\na=candidate:2 1 udp 2122194687 198.51.100.2 61765 typ host\r\n"))
+	require.NoError(t, fragment.PatchICECredentialAndCandidatesIntoSDP(parsed))
+
+	for i, md := range parsed.MediaDescriptions {
+		ufrag, _ := md.Attribute("ice-ufrag")
+		require.Equal(t, "new", ufrag)
+		pwd, _ := md.Attribute("ice-pwd")
+		require.Equal(t, "newpwd", pwd)
+
+		var candidates []string
+		for _, a := range md.Attributes {
+			if a.IsICECandidate() {
+				candidates = append(candidates, a.Value)
+			}
+		}
+		if i == 0 {
+			require.Equal(t, fragment.Candidates(), candidates)
+		} else {
+			require.Empty(t, candidates)
+		}
+	}
 }
 
 func TestSDPFragmentUnmarshalMalformed(t *testing.T) {

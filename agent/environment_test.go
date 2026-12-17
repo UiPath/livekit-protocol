@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/livekit/protocol/livekit"
+	"github.com/livekit/protocol/utils/guid"
 )
 
 func TestValidateDeployment(t *testing.T) {
@@ -39,5 +42,22 @@ func TestValidateDeployment(t *testing.T) {
 				require.Error(t, err)
 			}
 		})
+	}
+}
+
+func TestValidateThreadID(t *testing.T) {
+	require.NoError(t, ValidateThreadID(""))
+	require.NoError(t, ValidateThreadID(guid.New(guid.AgentThreadPrefix)))
+	for _, id := range []string{"AT_", "AT_not-valid", "AT_0123456789ab", "RM_" + guid.New("")} {
+		require.Error(t, ValidateThreadID(id), id)
+	}
+}
+
+func TestValidateThreadSessionChannel(t *testing.T) {
+	for v := range livekit.ThreadSessionChannel_name {
+		require.NoError(t, ValidateThreadSessionChannel(livekit.ThreadSessionChannel(v)), v)
+	}
+	for _, v := range []int32{-1, int32(len(livekit.ThreadSessionChannel_name))} {
+		require.Error(t, ValidateThreadSessionChannel(livekit.ThreadSessionChannel(v)), v)
 	}
 }

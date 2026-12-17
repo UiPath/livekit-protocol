@@ -21,6 +21,7 @@
 package livekit
 
 import (
+	_ "github.com/livekit/protocol/livekit/exposure"
 	_ "github.com/livekit/protocol/livekit/logger"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
@@ -159,6 +160,7 @@ const (
 	EncodedFileType_MP4              EncodedFileType = 1
 	EncodedFileType_OGG              EncodedFileType = 2
 	EncodedFileType_MP3              EncodedFileType = 3
+	EncodedFileType_MCAP             EncodedFileType = 4 // One channel per captured track
 )
 
 // Enum value maps for EncodedFileType.
@@ -168,12 +170,14 @@ var (
 		1: "MP4",
 		2: "OGG",
 		3: "MP3",
+		4: "MCAP",
 	}
 	EncodedFileType_value = map[string]int32{
 		"DEFAULT_FILETYPE": 0,
 		"MP4":              1,
 		"OGG":              2,
 		"MP3":              3,
+		"MCAP":             4,
 	}
 )
 
@@ -260,7 +264,8 @@ type SegmentedFileProtocol int32
 
 const (
 	SegmentedFileProtocol_DEFAULT_SEGMENTED_FILE_PROTOCOL SegmentedFileProtocol = 0
-	SegmentedFileProtocol_HLS_PROTOCOL                    SegmentedFileProtocol = 1
+	SegmentedFileProtocol_HLS_PROTOCOL                    SegmentedFileProtocol = 1 // MPEG-TS segments
+	SegmentedFileProtocol_HLS_FMP4_PROTOCOL               SegmentedFileProtocol = 2 // fragmented MP4 segments
 )
 
 // Enum value maps for SegmentedFileProtocol.
@@ -268,10 +273,12 @@ var (
 	SegmentedFileProtocol_name = map[int32]string{
 		0: "DEFAULT_SEGMENTED_FILE_PROTOCOL",
 		1: "HLS_PROTOCOL",
+		2: "HLS_FMP4_PROTOCOL",
 	}
 	SegmentedFileProtocol_value = map[string]int32{
 		"DEFAULT_SEGMENTED_FILE_PROTOCOL": 0,
 		"HLS_PROTOCOL":                    1,
+		"HLS_FMP4_PROTOCOL":               2,
 	}
 )
 
@@ -599,7 +606,7 @@ func (x StreamInfo_Status) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use StreamInfo_Status.Descriptor instead.
 func (StreamInfo_Status) EnumDescriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{25, 0}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{28, 0}
 }
 
 type StartEgressRequest struct {
@@ -930,8 +937,10 @@ type MediaSource struct {
 	//
 	//	*MediaSource_VideoTrackId
 	//	*MediaSource_ParticipantVideo
+	//	*MediaSource_Videos
 	Video         isMediaSource_Video `protobuf_oneof:"video"`
-	Audio         *AudioConfig        `protobuf:"bytes,3,opt,name=audio,proto3" json:"audio,omitempty"` // TODO: DataConfig data = 4;
+	Audio         *AudioConfig        `protobuf:"bytes,3,opt,name=audio,proto3" json:"audio,omitempty"`
+	Data          *DataConfig         `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -991,9 +1000,25 @@ func (x *MediaSource) GetParticipantVideo() *ParticipantVideo {
 	return nil
 }
 
+func (x *MediaSource) GetVideos() *VideoConfig {
+	if x != nil {
+		if x, ok := x.Video.(*MediaSource_Videos); ok {
+			return x.Videos
+		}
+	}
+	return nil
+}
+
 func (x *MediaSource) GetAudio() *AudioConfig {
 	if x != nil {
 		return x.Audio
+	}
+	return nil
+}
+
+func (x *MediaSource) GetData() *DataConfig {
+	if x != nil {
+		return x.Data
 	}
 	return nil
 }
@@ -1010,9 +1035,16 @@ type MediaSource_ParticipantVideo struct {
 	ParticipantVideo *ParticipantVideo `protobuf:"bytes,2,opt,name=participant_video,json=participantVideo,proto3,oneof"`
 }
 
+type MediaSource_Videos struct {
+	// Multiple independent video tracks; requires an MCAP file output
+	Videos *VideoConfig `protobuf:"bytes,5,opt,name=videos,proto3,oneof"`
+}
+
 func (*MediaSource_VideoTrackId) isMediaSource_Video() {}
 
 func (*MediaSource_ParticipantVideo) isMediaSource_Video() {}
+
+func (*MediaSource_Videos) isMediaSource_Video() {}
 
 type ParticipantVideo struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -1066,6 +1098,156 @@ func (x *ParticipantVideo) GetPreferScreenShare() bool {
 	return false
 }
 
+type VideoConfig struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CaptureAll    bool                   `protobuf:"varint,1,opt,name=capture_all,json=captureAll,proto3" json:"capture_all,omitempty"`
+	Selectors     []*VideoSelector       `protobuf:"bytes,2,rep,name=selectors,proto3" json:"selectors,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VideoConfig) Reset() {
+	*x = VideoConfig{}
+	mi := &file_livekit_egress_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VideoConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VideoConfig) ProtoMessage() {}
+
+func (x *VideoConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_livekit_egress_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VideoConfig.ProtoReflect.Descriptor instead.
+func (*VideoConfig) Descriptor() ([]byte, []int) {
+	return file_livekit_egress_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *VideoConfig) GetCaptureAll() bool {
+	if x != nil {
+		return x.CaptureAll
+	}
+	return false
+}
+
+func (x *VideoConfig) GetSelectors() []*VideoSelector {
+	if x != nil {
+		return x.Selectors
+	}
+	return nil
+}
+
+type VideoSelector struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Match:
+	//
+	//	*VideoSelector_TrackId
+	//	*VideoSelector_ParticipantIdentity
+	Match         isVideoSelector_Match `protobuf_oneof:"match"`
+	TrackName     string                `protobuf:"bytes,3,opt,name=track_name,json=trackName,proto3" json:"track_name,omitempty"` // Narrows the match to tracks with this name; alone, matches it from any participant
+	Exclude       bool                  `protobuf:"varint,4,opt,name=exclude,proto3" json:"exclude,omitempty"`                     // Drop matching tracks, overriding capture_all and other matches
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *VideoSelector) Reset() {
+	*x = VideoSelector{}
+	mi := &file_livekit_egress_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *VideoSelector) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*VideoSelector) ProtoMessage() {}
+
+func (x *VideoSelector) ProtoReflect() protoreflect.Message {
+	mi := &file_livekit_egress_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use VideoSelector.ProtoReflect.Descriptor instead.
+func (*VideoSelector) Descriptor() ([]byte, []int) {
+	return file_livekit_egress_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *VideoSelector) GetMatch() isVideoSelector_Match {
+	if x != nil {
+		return x.Match
+	}
+	return nil
+}
+
+func (x *VideoSelector) GetTrackId() string {
+	if x != nil {
+		if x, ok := x.Match.(*VideoSelector_TrackId); ok {
+			return x.TrackId
+		}
+	}
+	return ""
+}
+
+func (x *VideoSelector) GetParticipantIdentity() string {
+	if x != nil {
+		if x, ok := x.Match.(*VideoSelector_ParticipantIdentity); ok {
+			return x.ParticipantIdentity
+		}
+	}
+	return ""
+}
+
+func (x *VideoSelector) GetTrackName() string {
+	if x != nil {
+		return x.TrackName
+	}
+	return ""
+}
+
+func (x *VideoSelector) GetExclude() bool {
+	if x != nil {
+		return x.Exclude
+	}
+	return false
+}
+
+type isVideoSelector_Match interface {
+	isVideoSelector_Match()
+}
+
+type VideoSelector_TrackId struct {
+	TrackId string `protobuf:"bytes,1,opt,name=track_id,json=trackId,proto3,oneof"`
+}
+
+type VideoSelector_ParticipantIdentity struct {
+	ParticipantIdentity string `protobuf:"bytes,2,opt,name=participant_identity,json=participantIdentity,proto3,oneof"`
+}
+
+func (*VideoSelector_TrackId) isVideoSelector_Match() {}
+
+func (*VideoSelector_ParticipantIdentity) isVideoSelector_Match() {}
+
 // Unified audio selection and channel routing.
 // Each route specifies both which audio to capture and which channel to output to.
 type AudioConfig struct {
@@ -1078,7 +1260,7 @@ type AudioConfig struct {
 
 func (x *AudioConfig) Reset() {
 	*x = AudioConfig{}
-	mi := &file_livekit_egress_proto_msgTypes[5]
+	mi := &file_livekit_egress_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1090,7 +1272,7 @@ func (x *AudioConfig) String() string {
 func (*AudioConfig) ProtoMessage() {}
 
 func (x *AudioConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[5]
+	mi := &file_livekit_egress_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1103,7 +1285,7 @@ func (x *AudioConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AudioConfig.ProtoReflect.Descriptor instead.
 func (*AudioConfig) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{5}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *AudioConfig) GetCaptureAll() bool {
@@ -1128,6 +1310,8 @@ type AudioRoute struct {
 	//	*AudioRoute_ParticipantIdentity
 	//	*AudioRoute_ParticipantKind
 	Match         isAudioRoute_Match `protobuf_oneof:"match"`
+	TrackName     string             `protobuf:"bytes,5,opt,name=track_name,json=trackName,proto3" json:"track_name,omitempty"` // Narrows the match to tracks with this name; alone, matches it from any participant
+	Exclude       bool               `protobuf:"varint,6,opt,name=exclude,proto3" json:"exclude,omitempty"`                     // Drop matching tracks, overriding capture_all and other routes
 	Channel       AudioChannel       `protobuf:"varint,4,opt,name=channel,proto3,enum=livekit.AudioChannel" json:"channel,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1135,7 +1319,7 @@ type AudioRoute struct {
 
 func (x *AudioRoute) Reset() {
 	*x = AudioRoute{}
-	mi := &file_livekit_egress_proto_msgTypes[6]
+	mi := &file_livekit_egress_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1147,7 +1331,7 @@ func (x *AudioRoute) String() string {
 func (*AudioRoute) ProtoMessage() {}
 
 func (x *AudioRoute) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[6]
+	mi := &file_livekit_egress_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1160,7 +1344,7 @@ func (x *AudioRoute) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AudioRoute.ProtoReflect.Descriptor instead.
 func (*AudioRoute) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{6}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *AudioRoute) GetMatch() isAudioRoute_Match {
@@ -1195,6 +1379,20 @@ func (x *AudioRoute) GetParticipantKind() ParticipantInfo_Kind {
 		}
 	}
 	return ParticipantInfo_STANDARD
+}
+
+func (x *AudioRoute) GetTrackName() string {
+	if x != nil {
+		return x.TrackName
+	}
+	return ""
+}
+
+func (x *AudioRoute) GetExclude() bool {
+	if x != nil {
+		return x.Exclude
+	}
+	return false
 }
 
 func (x *AudioRoute) GetChannel() AudioChannel {
@@ -1236,7 +1434,7 @@ type DataConfig struct {
 
 func (x *DataConfig) Reset() {
 	*x = DataConfig{}
-	mi := &file_livekit_egress_proto_msgTypes[7]
+	mi := &file_livekit_egress_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1248,7 +1446,7 @@ func (x *DataConfig) String() string {
 func (*DataConfig) ProtoMessage() {}
 
 func (x *DataConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[7]
+	mi := &file_livekit_egress_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1261,7 +1459,7 @@ func (x *DataConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataConfig.ProtoReflect.Descriptor instead.
 func (*DataConfig) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{7}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *DataConfig) GetCaptureAll() bool {
@@ -1285,13 +1483,15 @@ type DataSelector struct {
 	//	*DataSelector_TrackId
 	//	*DataSelector_ParticipantIdentity
 	Match         isDataSelector_Match `protobuf_oneof:"match"`
+	TrackName     string               `protobuf:"bytes,3,opt,name=track_name,json=trackName,proto3" json:"track_name,omitempty"` // Narrows the match to tracks with this name; alone, matches it from any participant
+	Exclude       bool                 `protobuf:"varint,4,opt,name=exclude,proto3" json:"exclude,omitempty"`                     // Drop matching tracks, overriding capture_all and other matches
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *DataSelector) Reset() {
 	*x = DataSelector{}
-	mi := &file_livekit_egress_proto_msgTypes[8]
+	mi := &file_livekit_egress_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1303,7 +1503,7 @@ func (x *DataSelector) String() string {
 func (*DataSelector) ProtoMessage() {}
 
 func (x *DataSelector) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[8]
+	mi := &file_livekit_egress_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1316,7 +1516,7 @@ func (x *DataSelector) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DataSelector.ProtoReflect.Descriptor instead.
 func (*DataSelector) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{8}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *DataSelector) GetMatch() isDataSelector_Match {
@@ -1342,6 +1542,20 @@ func (x *DataSelector) GetParticipantIdentity() string {
 		}
 	}
 	return ""
+}
+
+func (x *DataSelector) GetTrackName() string {
+	if x != nil {
+		return x.TrackName
+	}
+	return ""
+}
+
+func (x *DataSelector) GetExclude() bool {
+	if x != nil {
+		return x.Exclude
+	}
+	return false
 }
 
 type isDataSelector_Match interface {
@@ -1384,7 +1598,7 @@ type EncodingOptions struct {
 
 func (x *EncodingOptions) Reset() {
 	*x = EncodingOptions{}
-	mi := &file_livekit_egress_proto_msgTypes[9]
+	mi := &file_livekit_egress_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1396,7 +1610,7 @@ func (x *EncodingOptions) String() string {
 func (*EncodingOptions) ProtoMessage() {}
 
 func (x *EncodingOptions) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[9]
+	mi := &file_livekit_egress_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1409,7 +1623,7 @@ func (x *EncodingOptions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EncodingOptions.ProtoReflect.Descriptor instead.
 func (*EncodingOptions) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{9}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *EncodingOptions) GetWidth() int32 {
@@ -1515,7 +1729,7 @@ type Output struct {
 
 func (x *Output) Reset() {
 	*x = Output{}
-	mi := &file_livekit_egress_proto_msgTypes[10]
+	mi := &file_livekit_egress_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1527,7 +1741,7 @@ func (x *Output) String() string {
 func (*Output) ProtoMessage() {}
 
 func (x *Output) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[10]
+	mi := &file_livekit_egress_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1540,7 +1754,7 @@ func (x *Output) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Output.ProtoReflect.Descriptor instead.
 func (*Output) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{10}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *Output) GetConfig() isOutput_Config {
@@ -1634,7 +1848,7 @@ type FileOutput struct {
 
 func (x *FileOutput) Reset() {
 	*x = FileOutput{}
-	mi := &file_livekit_egress_proto_msgTypes[11]
+	mi := &file_livekit_egress_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1646,7 +1860,7 @@ func (x *FileOutput) String() string {
 func (*FileOutput) ProtoMessage() {}
 
 func (x *FileOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[11]
+	mi := &file_livekit_egress_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1659,7 +1873,7 @@ func (x *FileOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileOutput.ProtoReflect.Descriptor instead.
 func (*FileOutput) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{11}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *FileOutput) GetFileType() EncodedFileType {
@@ -1686,14 +1900,15 @@ func (x *FileOutput) GetDisableManifest() bool {
 type StreamOutput struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Protocol      StreamProtocol         `protobuf:"varint,1,opt,name=protocol,proto3,enum=livekit.StreamProtocol" json:"protocol,omitempty"` // required
-	Urls          []string               `protobuf:"bytes,2,rep,name=urls,proto3" json:"urls,omitempty"`                                      // required
+	Urls          []string               `protobuf:"bytes,2,rep,name=urls,proto3" json:"urls,omitempty"`                                      // urls or destinations required
+	Destinations  []*StreamDestination   `protobuf:"bytes,3,rep,name=destinations,proto3" json:"destinations,omitempty"`                      // urls or destinations required
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StreamOutput) Reset() {
 	*x = StreamOutput{}
-	mi := &file_livekit_egress_proto_msgTypes[12]
+	mi := &file_livekit_egress_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1705,7 +1920,7 @@ func (x *StreamOutput) String() string {
 func (*StreamOutput) ProtoMessage() {}
 
 func (x *StreamOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[12]
+	mi := &file_livekit_egress_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1718,7 +1933,7 @@ func (x *StreamOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamOutput.ProtoReflect.Descriptor instead.
 func (*StreamOutput) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{12}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *StreamOutput) GetProtocol() StreamProtocol {
@@ -1733,6 +1948,65 @@ func (x *StreamOutput) GetUrls() []string {
 		return x.Urls
 	}
 	return nil
+}
+
+func (x *StreamOutput) GetDestinations() []*StreamDestination {
+	if x != nil {
+		return x.Destinations
+	}
+	return nil
+}
+
+type StreamDestination struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`   // required
+	Url           string                 `protobuf:"bytes,2,opt,name=url,proto3" json:"url,omitempty"` // required
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StreamDestination) Reset() {
+	*x = StreamDestination{}
+	mi := &file_livekit_egress_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StreamDestination) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StreamDestination) ProtoMessage() {}
+
+func (x *StreamDestination) ProtoReflect() protoreflect.Message {
+	mi := &file_livekit_egress_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StreamDestination.ProtoReflect.Descriptor instead.
+func (*StreamDestination) Descriptor() ([]byte, []int) {
+	return file_livekit_egress_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *StreamDestination) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *StreamDestination) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
 }
 
 // Used to generate HLS segments or other kind of segmented output
@@ -1760,7 +2034,7 @@ type SegmentedFileOutput struct {
 
 func (x *SegmentedFileOutput) Reset() {
 	*x = SegmentedFileOutput{}
-	mi := &file_livekit_egress_proto_msgTypes[13]
+	mi := &file_livekit_egress_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1772,7 +2046,7 @@ func (x *SegmentedFileOutput) String() string {
 func (*SegmentedFileOutput) ProtoMessage() {}
 
 func (x *SegmentedFileOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[13]
+	mi := &file_livekit_egress_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1785,7 +2059,7 @@ func (x *SegmentedFileOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SegmentedFileOutput.ProtoReflect.Descriptor instead.
 func (*SegmentedFileOutput) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{13}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *SegmentedFileOutput) GetProtocol() SegmentedFileProtocol {
@@ -1933,7 +2207,7 @@ type ImageOutput struct {
 
 func (x *ImageOutput) Reset() {
 	*x = ImageOutput{}
-	mi := &file_livekit_egress_proto_msgTypes[14]
+	mi := &file_livekit_egress_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1945,7 +2219,7 @@ func (x *ImageOutput) String() string {
 func (*ImageOutput) ProtoMessage() {}
 
 func (x *ImageOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[14]
+	mi := &file_livekit_egress_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1958,7 +2232,7 @@ func (x *ImageOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImageOutput.ProtoReflect.Descriptor instead.
 func (*ImageOutput) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{14}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *ImageOutput) GetCaptureInterval() uint32 {
@@ -2096,7 +2370,7 @@ type StorageConfig struct {
 
 func (x *StorageConfig) Reset() {
 	*x = StorageConfig{}
-	mi := &file_livekit_egress_proto_msgTypes[15]
+	mi := &file_livekit_egress_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2108,7 +2382,7 @@ func (x *StorageConfig) String() string {
 func (*StorageConfig) ProtoMessage() {}
 
 func (x *StorageConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[15]
+	mi := &file_livekit_egress_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2121,7 +2395,7 @@ func (x *StorageConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StorageConfig.ProtoReflect.Descriptor instead.
 func (*StorageConfig) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{15}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *StorageConfig) GetProvider() isStorageConfig_Provider {
@@ -2216,7 +2490,7 @@ type S3Upload struct {
 
 func (x *S3Upload) Reset() {
 	*x = S3Upload{}
-	mi := &file_livekit_egress_proto_msgTypes[16]
+	mi := &file_livekit_egress_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2228,7 +2502,7 @@ func (x *S3Upload) String() string {
 func (*S3Upload) ProtoMessage() {}
 
 func (x *S3Upload) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[16]
+	mi := &file_livekit_egress_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2241,7 +2515,7 @@ func (x *S3Upload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use S3Upload.ProtoReflect.Descriptor instead.
 func (*S3Upload) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{16}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *S3Upload) GetAccessKey() string {
@@ -2347,7 +2621,7 @@ type GCPUpload struct {
 
 func (x *GCPUpload) Reset() {
 	*x = GCPUpload{}
-	mi := &file_livekit_egress_proto_msgTypes[17]
+	mi := &file_livekit_egress_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2359,7 +2633,7 @@ func (x *GCPUpload) String() string {
 func (*GCPUpload) ProtoMessage() {}
 
 func (x *GCPUpload) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[17]
+	mi := &file_livekit_egress_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2372,7 +2646,7 @@ func (x *GCPUpload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GCPUpload.ProtoReflect.Descriptor instead.
 func (*GCPUpload) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{17}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *GCPUpload) GetCredentials() string {
@@ -2407,7 +2681,7 @@ type AzureBlobUpload struct {
 
 func (x *AzureBlobUpload) Reset() {
 	*x = AzureBlobUpload{}
-	mi := &file_livekit_egress_proto_msgTypes[18]
+	mi := &file_livekit_egress_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2419,7 +2693,7 @@ func (x *AzureBlobUpload) String() string {
 func (*AzureBlobUpload) ProtoMessage() {}
 
 func (x *AzureBlobUpload) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[18]
+	mi := &file_livekit_egress_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2432,7 +2706,7 @@ func (x *AzureBlobUpload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AzureBlobUpload.ProtoReflect.Descriptor instead.
 func (*AzureBlobUpload) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{18}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *AzureBlobUpload) GetAccountName() string {
@@ -2469,7 +2743,7 @@ type AliOSSUpload struct {
 
 func (x *AliOSSUpload) Reset() {
 	*x = AliOSSUpload{}
-	mi := &file_livekit_egress_proto_msgTypes[19]
+	mi := &file_livekit_egress_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2481,7 +2755,7 @@ func (x *AliOSSUpload) String() string {
 func (*AliOSSUpload) ProtoMessage() {}
 
 func (x *AliOSSUpload) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[19]
+	mi := &file_livekit_egress_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2494,7 +2768,7 @@ func (x *AliOSSUpload) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AliOSSUpload.ProtoReflect.Descriptor instead.
 func (*AliOSSUpload) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{19}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{22}
 }
 
 func (x *AliOSSUpload) GetAccessKey() string {
@@ -2543,7 +2817,7 @@ type ProxyConfig struct {
 
 func (x *ProxyConfig) Reset() {
 	*x = ProxyConfig{}
-	mi := &file_livekit_egress_proto_msgTypes[20]
+	mi := &file_livekit_egress_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2555,7 +2829,7 @@ func (x *ProxyConfig) String() string {
 func (*ProxyConfig) ProtoMessage() {}
 
 func (x *ProxyConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[20]
+	mi := &file_livekit_egress_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2568,7 +2842,7 @@ func (x *ProxyConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProxyConfig.ProtoReflect.Descriptor instead.
 func (*ProxyConfig) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{20}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{23}
 }
 
 func (x *ProxyConfig) GetUrl() string {
@@ -2604,7 +2878,7 @@ type ListEgressRequest struct {
 
 func (x *ListEgressRequest) Reset() {
 	*x = ListEgressRequest{}
-	mi := &file_livekit_egress_proto_msgTypes[21]
+	mi := &file_livekit_egress_proto_msgTypes[24]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2616,7 +2890,7 @@ func (x *ListEgressRequest) String() string {
 func (*ListEgressRequest) ProtoMessage() {}
 
 func (x *ListEgressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[21]
+	mi := &file_livekit_egress_proto_msgTypes[24]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2629,7 +2903,7 @@ func (x *ListEgressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEgressRequest.ProtoReflect.Descriptor instead.
 func (*ListEgressRequest) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{21}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{24}
 }
 
 func (x *ListEgressRequest) GetRoomName() string {
@@ -2670,7 +2944,7 @@ type ListEgressResponse struct {
 
 func (x *ListEgressResponse) Reset() {
 	*x = ListEgressResponse{}
-	mi := &file_livekit_egress_proto_msgTypes[22]
+	mi := &file_livekit_egress_proto_msgTypes[25]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2682,7 +2956,7 @@ func (x *ListEgressResponse) String() string {
 func (*ListEgressResponse) ProtoMessage() {}
 
 func (x *ListEgressResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[22]
+	mi := &file_livekit_egress_proto_msgTypes[25]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2695,7 +2969,7 @@ func (x *ListEgressResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEgressResponse.ProtoReflect.Descriptor instead.
 func (*ListEgressResponse) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{22}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{25}
 }
 
 func (x *ListEgressResponse) GetItems() []*EgressInfo {
@@ -2721,7 +2995,7 @@ type StopEgressRequest struct {
 
 func (x *StopEgressRequest) Reset() {
 	*x = StopEgressRequest{}
-	mi := &file_livekit_egress_proto_msgTypes[23]
+	mi := &file_livekit_egress_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2733,7 +3007,7 @@ func (x *StopEgressRequest) String() string {
 func (*StopEgressRequest) ProtoMessage() {}
 
 func (x *StopEgressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[23]
+	mi := &file_livekit_egress_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2746,7 +3020,7 @@ func (x *StopEgressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StopEgressRequest.ProtoReflect.Descriptor instead.
 func (*StopEgressRequest) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{23}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *StopEgressRequest) GetEgressId() string {
@@ -2800,7 +3074,7 @@ type EgressInfo struct {
 
 func (x *EgressInfo) Reset() {
 	*x = EgressInfo{}
-	mi := &file_livekit_egress_proto_msgTypes[24]
+	mi := &file_livekit_egress_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2812,7 +3086,7 @@ func (x *EgressInfo) String() string {
 func (*EgressInfo) ProtoMessage() {}
 
 func (x *EgressInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[24]
+	mi := &file_livekit_egress_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2825,7 +3099,7 @@ func (x *EgressInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EgressInfo.ProtoReflect.Descriptor instead.
 func (*EgressInfo) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{24}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *EgressInfo) GetEgressId() string {
@@ -3143,13 +3417,14 @@ type StreamInfo struct {
 	Error         string                 `protobuf:"bytes,6,opt,name=error,proto3" json:"error,omitempty"`
 	LastRetryAt   int64                  `protobuf:"varint,7,opt,name=last_retry_at,json=lastRetryAt,proto3" json:"last_retry_at,omitempty"`
 	Retries       uint32                 `protobuf:"varint,8,opt,name=retries,proto3" json:"retries,omitempty"`
+	Id            string                 `protobuf:"bytes,9,opt,name=id,proto3" json:"id,omitempty"` // StreamDestination.id this stream was started from; empty for plain urls
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *StreamInfo) Reset() {
 	*x = StreamInfo{}
-	mi := &file_livekit_egress_proto_msgTypes[25]
+	mi := &file_livekit_egress_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3161,7 +3436,7 @@ func (x *StreamInfo) String() string {
 func (*StreamInfo) ProtoMessage() {}
 
 func (x *StreamInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[25]
+	mi := &file_livekit_egress_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3174,7 +3449,7 @@ func (x *StreamInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamInfo.ProtoReflect.Descriptor instead.
 func (*StreamInfo) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{25}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *StreamInfo) GetUrl() string {
@@ -3233,6 +3508,13 @@ func (x *StreamInfo) GetRetries() uint32 {
 	return 0
 }
 
+func (x *StreamInfo) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
 type FileInfo struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Filename      string                 `protobuf:"bytes,1,opt,name=filename,proto3" json:"filename,omitempty"`
@@ -3247,7 +3529,7 @@ type FileInfo struct {
 
 func (x *FileInfo) Reset() {
 	*x = FileInfo{}
-	mi := &file_livekit_egress_proto_msgTypes[26]
+	mi := &file_livekit_egress_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3259,7 +3541,7 @@ func (x *FileInfo) String() string {
 func (*FileInfo) ProtoMessage() {}
 
 func (x *FileInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[26]
+	mi := &file_livekit_egress_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3272,7 +3554,7 @@ func (x *FileInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use FileInfo.ProtoReflect.Descriptor instead.
 func (*FileInfo) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{26}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *FileInfo) GetFilename() string {
@@ -3334,7 +3616,7 @@ type SegmentsInfo struct {
 
 func (x *SegmentsInfo) Reset() {
 	*x = SegmentsInfo{}
-	mi := &file_livekit_egress_proto_msgTypes[27]
+	mi := &file_livekit_egress_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3346,7 +3628,7 @@ func (x *SegmentsInfo) String() string {
 func (*SegmentsInfo) ProtoMessage() {}
 
 func (x *SegmentsInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[27]
+	mi := &file_livekit_egress_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3359,7 +3641,7 @@ func (x *SegmentsInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SegmentsInfo.ProtoReflect.Descriptor instead.
 func (*SegmentsInfo) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{27}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *SegmentsInfo) GetPlaylistName() string {
@@ -3437,7 +3719,7 @@ type ImagesInfo struct {
 
 func (x *ImagesInfo) Reset() {
 	*x = ImagesInfo{}
-	mi := &file_livekit_egress_proto_msgTypes[28]
+	mi := &file_livekit_egress_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3449,7 +3731,7 @@ func (x *ImagesInfo) String() string {
 func (*ImagesInfo) ProtoMessage() {}
 
 func (x *ImagesInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[28]
+	mi := &file_livekit_egress_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3462,7 +3744,7 @@ func (x *ImagesInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImagesInfo.ProtoReflect.Descriptor instead.
 func (*ImagesInfo) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{28}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ImagesInfo) GetFilenamePrefix() string {
@@ -3508,7 +3790,7 @@ type AutoParticipantEgress struct {
 
 func (x *AutoParticipantEgress) Reset() {
 	*x = AutoParticipantEgress{}
-	mi := &file_livekit_egress_proto_msgTypes[29]
+	mi := &file_livekit_egress_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3520,7 +3802,7 @@ func (x *AutoParticipantEgress) String() string {
 func (*AutoParticipantEgress) ProtoMessage() {}
 
 func (x *AutoParticipantEgress) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[29]
+	mi := &file_livekit_egress_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3533,7 +3815,7 @@ func (x *AutoParticipantEgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutoParticipantEgress.ProtoReflect.Descriptor instead.
 func (*AutoParticipantEgress) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{29}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *AutoParticipantEgress) GetOptions() isAutoParticipantEgress_Options {
@@ -3608,7 +3890,7 @@ type AutoTrackEgress struct {
 
 func (x *AutoTrackEgress) Reset() {
 	*x = AutoTrackEgress{}
-	mi := &file_livekit_egress_proto_msgTypes[30]
+	mi := &file_livekit_egress_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3620,7 +3902,7 @@ func (x *AutoTrackEgress) String() string {
 func (*AutoTrackEgress) ProtoMessage() {}
 
 func (x *AutoTrackEgress) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[30]
+	mi := &file_livekit_egress_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3633,7 +3915,7 @@ func (x *AutoTrackEgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AutoTrackEgress.ProtoReflect.Descriptor instead.
 func (*AutoTrackEgress) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{30}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *AutoTrackEgress) GetFilepath() string {
@@ -3721,6 +4003,234 @@ func (*AutoTrackEgress_Azure) isAutoTrackEgress_Output() {}
 
 func (*AutoTrackEgress_AliOSS) isAutoTrackEgress_Output() {}
 
+type ParticipantEgressConfig struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	PreferScreenShare bool                   `protobuf:"varint,1,opt,name=prefer_screen_share,json=preferScreenShare,proto3" json:"prefer_screen_share,omitempty"`
+	CaptureData       bool                   `protobuf:"varint,2,opt,name=capture_data,json=captureData,proto3" json:"capture_data,omitempty"` // also record the participant's data tracks
+	// Types that are valid to be assigned to Encoding:
+	//
+	//	*ParticipantEgressConfig_Preset
+	//	*ParticipantEgressConfig_Advanced
+	Encoding      isParticipantEgressConfig_Encoding `protobuf_oneof:"encoding"`
+	Outputs       []*Output                          `protobuf:"bytes,5,rep,name=outputs,proto3" json:"outputs,omitempty"`
+	Storage       *StorageConfig                     `protobuf:"bytes,6,opt,name=storage,proto3" json:"storage,omitempty"`
+	Webhooks      []*WebhookConfig                   `protobuf:"bytes,7,rep,name=webhooks,proto3" json:"webhooks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ParticipantEgressConfig) Reset() {
+	*x = ParticipantEgressConfig{}
+	mi := &file_livekit_egress_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ParticipantEgressConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ParticipantEgressConfig) ProtoMessage() {}
+
+func (x *ParticipantEgressConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_livekit_egress_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ParticipantEgressConfig.ProtoReflect.Descriptor instead.
+func (*ParticipantEgressConfig) Descriptor() ([]byte, []int) {
+	return file_livekit_egress_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *ParticipantEgressConfig) GetPreferScreenShare() bool {
+	if x != nil {
+		return x.PreferScreenShare
+	}
+	return false
+}
+
+func (x *ParticipantEgressConfig) GetCaptureData() bool {
+	if x != nil {
+		return x.CaptureData
+	}
+	return false
+}
+
+func (x *ParticipantEgressConfig) GetEncoding() isParticipantEgressConfig_Encoding {
+	if x != nil {
+		return x.Encoding
+	}
+	return nil
+}
+
+func (x *ParticipantEgressConfig) GetPreset() EncodingOptionsPreset {
+	if x != nil {
+		if x, ok := x.Encoding.(*ParticipantEgressConfig_Preset); ok {
+			return x.Preset
+		}
+	}
+	return EncodingOptionsPreset_H264_720P_30
+}
+
+func (x *ParticipantEgressConfig) GetAdvanced() *EncodingOptions {
+	if x != nil {
+		if x, ok := x.Encoding.(*ParticipantEgressConfig_Advanced); ok {
+			return x.Advanced
+		}
+	}
+	return nil
+}
+
+func (x *ParticipantEgressConfig) GetOutputs() []*Output {
+	if x != nil {
+		return x.Outputs
+	}
+	return nil
+}
+
+func (x *ParticipantEgressConfig) GetStorage() *StorageConfig {
+	if x != nil {
+		return x.Storage
+	}
+	return nil
+}
+
+func (x *ParticipantEgressConfig) GetWebhooks() []*WebhookConfig {
+	if x != nil {
+		return x.Webhooks
+	}
+	return nil
+}
+
+type isParticipantEgressConfig_Encoding interface {
+	isParticipantEgressConfig_Encoding()
+}
+
+type ParticipantEgressConfig_Preset struct {
+	Preset EncodingOptionsPreset `protobuf:"varint,3,opt,name=preset,proto3,enum=livekit.EncodingOptionsPreset,oneof"`
+}
+
+type ParticipantEgressConfig_Advanced struct {
+	Advanced *EncodingOptions `protobuf:"bytes,4,opt,name=advanced,proto3,oneof"`
+}
+
+func (*ParticipantEgressConfig_Preset) isParticipantEgressConfig_Encoding() {}
+
+func (*ParticipantEgressConfig_Advanced) isParticipantEgressConfig_Encoding() {}
+
+type TrackEgressConfig struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Encoding:
+	//
+	//	*TrackEgressConfig_Preset
+	//	*TrackEgressConfig_Advanced
+	Encoding      isTrackEgressConfig_Encoding `protobuf_oneof:"encoding"`
+	Outputs       []*Output                    `protobuf:"bytes,3,rep,name=outputs,proto3" json:"outputs,omitempty"`
+	Storage       *StorageConfig               `protobuf:"bytes,4,opt,name=storage,proto3" json:"storage,omitempty"`
+	Webhooks      []*WebhookConfig             `protobuf:"bytes,5,rep,name=webhooks,proto3" json:"webhooks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TrackEgressConfig) Reset() {
+	*x = TrackEgressConfig{}
+	mi := &file_livekit_egress_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TrackEgressConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TrackEgressConfig) ProtoMessage() {}
+
+func (x *TrackEgressConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_livekit_egress_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TrackEgressConfig.ProtoReflect.Descriptor instead.
+func (*TrackEgressConfig) Descriptor() ([]byte, []int) {
+	return file_livekit_egress_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *TrackEgressConfig) GetEncoding() isTrackEgressConfig_Encoding {
+	if x != nil {
+		return x.Encoding
+	}
+	return nil
+}
+
+func (x *TrackEgressConfig) GetPreset() EncodingOptionsPreset {
+	if x != nil {
+		if x, ok := x.Encoding.(*TrackEgressConfig_Preset); ok {
+			return x.Preset
+		}
+	}
+	return EncodingOptionsPreset_H264_720P_30
+}
+
+func (x *TrackEgressConfig) GetAdvanced() *EncodingOptions {
+	if x != nil {
+		if x, ok := x.Encoding.(*TrackEgressConfig_Advanced); ok {
+			return x.Advanced
+		}
+	}
+	return nil
+}
+
+func (x *TrackEgressConfig) GetOutputs() []*Output {
+	if x != nil {
+		return x.Outputs
+	}
+	return nil
+}
+
+func (x *TrackEgressConfig) GetStorage() *StorageConfig {
+	if x != nil {
+		return x.Storage
+	}
+	return nil
+}
+
+func (x *TrackEgressConfig) GetWebhooks() []*WebhookConfig {
+	if x != nil {
+		return x.Webhooks
+	}
+	return nil
+}
+
+type isTrackEgressConfig_Encoding interface {
+	isTrackEgressConfig_Encoding()
+}
+
+type TrackEgressConfig_Preset struct {
+	Preset EncodingOptionsPreset `protobuf:"varint,1,opt,name=preset,proto3,enum=livekit.EncodingOptionsPreset,oneof"`
+}
+
+type TrackEgressConfig_Advanced struct {
+	Advanced *EncodingOptions `protobuf:"bytes,2,opt,name=advanced,proto3,oneof"`
+}
+
+func (*TrackEgressConfig_Preset) isTrackEgressConfig_Encoding() {}
+
+func (*TrackEgressConfig_Advanced) isTrackEgressConfig_Encoding() {}
+
 type ExportReplayRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ReplayId      string                 `protobuf:"bytes,1,opt,name=replay_id,json=replayId,proto3" json:"replay_id,omitempty"`
@@ -3746,7 +4256,7 @@ type ExportReplayRequest struct {
 
 func (x *ExportReplayRequest) Reset() {
 	*x = ExportReplayRequest{}
-	mi := &file_livekit_egress_proto_msgTypes[31]
+	mi := &file_livekit_egress_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3758,7 +4268,7 @@ func (x *ExportReplayRequest) String() string {
 func (*ExportReplayRequest) ProtoMessage() {}
 
 func (x *ExportReplayRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[31]
+	mi := &file_livekit_egress_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3771,7 +4281,7 @@ func (x *ExportReplayRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportReplayRequest.ProtoReflect.Descriptor instead.
 func (*ExportReplayRequest) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{31}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ExportReplayRequest) GetReplayId() string {
@@ -3943,7 +4453,7 @@ type RoomCompositeEgressRequest struct {
 
 func (x *RoomCompositeEgressRequest) Reset() {
 	*x = RoomCompositeEgressRequest{}
-	mi := &file_livekit_egress_proto_msgTypes[32]
+	mi := &file_livekit_egress_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3955,7 +4465,7 @@ func (x *RoomCompositeEgressRequest) String() string {
 func (*RoomCompositeEgressRequest) ProtoMessage() {}
 
 func (x *RoomCompositeEgressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[32]
+	mi := &file_livekit_egress_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3968,7 +4478,7 @@ func (x *RoomCompositeEgressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RoomCompositeEgressRequest.ProtoReflect.Descriptor instead.
 func (*RoomCompositeEgressRequest) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{32}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *RoomCompositeEgressRequest) GetRoomName() string {
@@ -4179,7 +4689,7 @@ type WebEgressRequest struct {
 
 func (x *WebEgressRequest) Reset() {
 	*x = WebEgressRequest{}
-	mi := &file_livekit_egress_proto_msgTypes[33]
+	mi := &file_livekit_egress_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4191,7 +4701,7 @@ func (x *WebEgressRequest) String() string {
 func (*WebEgressRequest) ProtoMessage() {}
 
 func (x *WebEgressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[33]
+	mi := &file_livekit_egress_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4204,7 +4714,7 @@ func (x *WebEgressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WebEgressRequest.ProtoReflect.Descriptor instead.
 func (*WebEgressRequest) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{33}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *WebEgressRequest) GetUrl() string {
@@ -4394,7 +4904,7 @@ type ParticipantEgressRequest struct {
 
 func (x *ParticipantEgressRequest) Reset() {
 	*x = ParticipantEgressRequest{}
-	mi := &file_livekit_egress_proto_msgTypes[34]
+	mi := &file_livekit_egress_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4406,7 +4916,7 @@ func (x *ParticipantEgressRequest) String() string {
 func (*ParticipantEgressRequest) ProtoMessage() {}
 
 func (x *ParticipantEgressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[34]
+	mi := &file_livekit_egress_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4419,7 +4929,7 @@ func (x *ParticipantEgressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ParticipantEgressRequest.ProtoReflect.Descriptor instead.
 func (*ParticipantEgressRequest) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{34}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ParticipantEgressRequest) GetRoomName() string {
@@ -4546,7 +5056,7 @@ type TrackCompositeEgressRequest struct {
 
 func (x *TrackCompositeEgressRequest) Reset() {
 	*x = TrackCompositeEgressRequest{}
-	mi := &file_livekit_egress_proto_msgTypes[35]
+	mi := &file_livekit_egress_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4558,7 +5068,7 @@ func (x *TrackCompositeEgressRequest) String() string {
 func (*TrackCompositeEgressRequest) ProtoMessage() {}
 
 func (x *TrackCompositeEgressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[35]
+	mi := &file_livekit_egress_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4571,7 +5081,7 @@ func (x *TrackCompositeEgressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrackCompositeEgressRequest.ProtoReflect.Descriptor instead.
 func (*TrackCompositeEgressRequest) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{35}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *TrackCompositeEgressRequest) GetRoomName() string {
@@ -4749,7 +5259,7 @@ type TrackEgressRequest struct {
 
 func (x *TrackEgressRequest) Reset() {
 	*x = TrackEgressRequest{}
-	mi := &file_livekit_egress_proto_msgTypes[36]
+	mi := &file_livekit_egress_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4761,7 +5271,7 @@ func (x *TrackEgressRequest) String() string {
 func (*TrackEgressRequest) ProtoMessage() {}
 
 func (x *TrackEgressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[36]
+	mi := &file_livekit_egress_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4774,7 +5284,7 @@ func (x *TrackEgressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrackEgressRequest.ProtoReflect.Descriptor instead.
 func (*TrackEgressRequest) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{36}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *TrackEgressRequest) GetRoomName() string {
@@ -4856,7 +5366,7 @@ type DirectFileOutput struct {
 
 func (x *DirectFileOutput) Reset() {
 	*x = DirectFileOutput{}
-	mi := &file_livekit_egress_proto_msgTypes[37]
+	mi := &file_livekit_egress_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4868,7 +5378,7 @@ func (x *DirectFileOutput) String() string {
 func (*DirectFileOutput) ProtoMessage() {}
 
 func (x *DirectFileOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[37]
+	mi := &file_livekit_egress_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4881,7 +5391,7 @@ func (x *DirectFileOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DirectFileOutput.ProtoReflect.Descriptor instead.
 func (*DirectFileOutput) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{37}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *DirectFileOutput) GetFilepath() string {
@@ -4987,7 +5497,7 @@ type EncodedFileOutput struct {
 
 func (x *EncodedFileOutput) Reset() {
 	*x = EncodedFileOutput{}
-	mi := &file_livekit_egress_proto_msgTypes[38]
+	mi := &file_livekit_egress_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4999,7 +5509,7 @@ func (x *EncodedFileOutput) String() string {
 func (*EncodedFileOutput) ProtoMessage() {}
 
 func (x *EncodedFileOutput) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[38]
+	mi := &file_livekit_egress_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5012,7 +5522,7 @@ func (x *EncodedFileOutput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EncodedFileOutput.ProtoReflect.Descriptor instead.
 func (*EncodedFileOutput) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{38}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *EncodedFileOutput) GetFileType() EncodedFileType {
@@ -5117,7 +5627,7 @@ type UpdateLayoutRequest struct {
 
 func (x *UpdateLayoutRequest) Reset() {
 	*x = UpdateLayoutRequest{}
-	mi := &file_livekit_egress_proto_msgTypes[39]
+	mi := &file_livekit_egress_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5129,7 +5639,7 @@ func (x *UpdateLayoutRequest) String() string {
 func (*UpdateLayoutRequest) ProtoMessage() {}
 
 func (x *UpdateLayoutRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[39]
+	mi := &file_livekit_egress_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5142,7 +5652,7 @@ func (x *UpdateLayoutRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateLayoutRequest.ProtoReflect.Descriptor instead.
 func (*UpdateLayoutRequest) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{39}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *UpdateLayoutRequest) GetEgressId() string {
@@ -5164,13 +5674,14 @@ type UpdateStreamRequest struct {
 	EgressId         string                 `protobuf:"bytes,1,opt,name=egress_id,json=egressId,proto3" json:"egress_id,omitempty"`
 	AddOutputUrls    []string               `protobuf:"bytes,2,rep,name=add_output_urls,json=addOutputUrls,proto3" json:"add_output_urls,omitempty"`
 	RemoveOutputUrls []string               `protobuf:"bytes,3,rep,name=remove_output_urls,json=removeOutputUrls,proto3" json:"remove_output_urls,omitempty"`
+	AddDestinations  []*StreamDestination   `protobuf:"bytes,4,rep,name=add_destinations,json=addDestinations,proto3" json:"add_destinations,omitempty"`
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
 
 func (x *UpdateStreamRequest) Reset() {
 	*x = UpdateStreamRequest{}
-	mi := &file_livekit_egress_proto_msgTypes[40]
+	mi := &file_livekit_egress_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5182,7 +5693,7 @@ func (x *UpdateStreamRequest) String() string {
 func (*UpdateStreamRequest) ProtoMessage() {}
 
 func (x *UpdateStreamRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[40]
+	mi := &file_livekit_egress_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5195,7 +5706,7 @@ func (x *UpdateStreamRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateStreamRequest.ProtoReflect.Descriptor instead.
 func (*UpdateStreamRequest) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{40}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *UpdateStreamRequest) GetEgressId() string {
@@ -5219,6 +5730,13 @@ func (x *UpdateStreamRequest) GetRemoveOutputUrls() []string {
 	return nil
 }
 
+func (x *UpdateStreamRequest) GetAddDestinations() []*StreamDestination {
+	if x != nil {
+		return x.AddDestinations
+	}
+	return nil
+}
+
 type StreamInfoList struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Info          []*StreamInfo          `protobuf:"bytes,1,rep,name=info,proto3" json:"info,omitempty"`
@@ -5228,7 +5746,7 @@ type StreamInfoList struct {
 
 func (x *StreamInfoList) Reset() {
 	*x = StreamInfoList{}
-	mi := &file_livekit_egress_proto_msgTypes[41]
+	mi := &file_livekit_egress_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5240,7 +5758,7 @@ func (x *StreamInfoList) String() string {
 func (*StreamInfoList) ProtoMessage() {}
 
 func (x *StreamInfoList) ProtoReflect() protoreflect.Message {
-	mi := &file_livekit_egress_proto_msgTypes[41]
+	mi := &file_livekit_egress_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5253,7 +5771,7 @@ func (x *StreamInfoList) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StreamInfoList.ProtoReflect.Descriptor instead.
 func (*StreamInfoList) Descriptor() ([]byte, []int) {
-	return file_livekit_egress_proto_rawDescGZIP(), []int{41}
+	return file_livekit_egress_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *StreamInfoList) GetInfo() []*StreamInfo {
@@ -5267,7 +5785,7 @@ var File_livekit_egress_proto protoreflect.FileDescriptor
 
 const file_livekit_egress_proto_rawDesc = "" +
 	"\n" +
-	"\x14livekit_egress.proto\x12\alivekit\x1a\x14livekit_models.proto\x1a\x14logger/options.proto\"\xd7\x03\n" +
+	"\x14livekit_egress.proto\x12\alivekit\x1a\x14livekit_models.proto\x1a\x16exposure/options.proto\x1a\x14logger/options.proto\"\xd7\x03\n" +
 	"\x12StartEgressRequest\x12\x1b\n" +
 	"\troom_name\x18\x01 \x01(\tR\broomName\x125\n" +
 	"\btemplate\x18\x02 \x01(\v2\x17.livekit.TemplateSourceH\x00R\btemplate\x12&\n" +
@@ -5294,36 +5812,56 @@ const file_livekit_egress_proto_rawDesc = "" +
 	"audio_only\x18\x02 \x01(\bR\taudioOnly\x12\x1d\n" +
 	"\n" +
 	"video_only\x18\x03 \x01(\bR\tvideoOnly\x12,\n" +
-	"\x12await_start_signal\x18\x04 \x01(\bR\x10awaitStartSignal\"\xc5\x01\n" +
+	"\x12await_start_signal\x18\x04 \x01(\bR\x10awaitStartSignal\"\x9e\x02\n" +
 	"\vMediaSource\x127\n" +
 	"\x0evideo_track_id\x18\x01 \x01(\tB\x0f\xbaP\fvideoTrackIDH\x00R\fvideoTrackId\x12H\n" +
-	"\x11participant_video\x18\x02 \x01(\v2\x19.livekit.ParticipantVideoH\x00R\x10participantVideo\x12*\n" +
-	"\x05audio\x18\x03 \x01(\v2\x14.livekit.AudioConfigR\x05audioB\a\n" +
+	"\x11participant_video\x18\x02 \x01(\v2\x19.livekit.ParticipantVideoH\x00R\x10participantVideo\x12.\n" +
+	"\x06videos\x18\x05 \x01(\v2\x14.livekit.VideoConfigH\x00R\x06videos\x12*\n" +
+	"\x05audio\x18\x03 \x01(\v2\x14.livekit.AudioConfigR\x05audio\x12'\n" +
+	"\x04data\x18\x04 \x01(\v2\x13.livekit.DataConfigR\x04dataB\a\n" +
 	"\x05video\"^\n" +
 	"\x10ParticipantVideo\x12\x1a\n" +
 	"\bidentity\x18\x01 \x01(\tR\bidentity\x12.\n" +
-	"\x13prefer_screen_share\x18\x02 \x01(\bR\x11preferScreenShare\"[\n" +
+	"\x13prefer_screen_share\x18\x02 \x01(\bR\x11preferScreenShare\"d\n" +
+	"\vVideoConfig\x12\x1f\n" +
+	"\vcapture_all\x18\x01 \x01(\bR\n" +
+	"captureAll\x124\n" +
+	"\tselectors\x18\x02 \x03(\v2\x16.livekit.VideoSelectorR\tselectors\"\xaf\x01\n" +
+	"\rVideoSelector\x12'\n" +
+	"\btrack_id\x18\x01 \x01(\tB\n" +
+	"\xbaP\atrackIDH\x00R\atrackId\x123\n" +
+	"\x14participant_identity\x18\x02 \x01(\tH\x00R\x13participantIdentity\x12\x1d\n" +
+	"\n" +
+	"track_name\x18\x03 \x01(\tR\ttrackName\x12\x18\n" +
+	"\aexclude\x18\x04 \x01(\bR\aexcludeB\a\n" +
+	"\x05match\"[\n" +
 	"\vAudioConfig\x12\x1f\n" +
 	"\vcapture_all\x18\x01 \x01(\bR\n" +
 	"captureAll\x12+\n" +
-	"\x06routes\x18\x02 \x03(\v2\x13.livekit.AudioRouteR\x06routes\"\xf0\x01\n" +
+	"\x06routes\x18\x02 \x03(\v2\x13.livekit.AudioRouteR\x06routes\"\xa9\x02\n" +
 	"\n" +
 	"AudioRoute\x12'\n" +
 	"\btrack_id\x18\x01 \x01(\tB\n" +
 	"\xbaP\atrackIDH\x00R\atrackId\x123\n" +
 	"\x14participant_identity\x18\x02 \x01(\tH\x00R\x13participantIdentity\x12J\n" +
-	"\x10participant_kind\x18\x03 \x01(\x0e2\x1d.livekit.ParticipantInfo.KindH\x00R\x0fparticipantKind\x12/\n" +
+	"\x10participant_kind\x18\x03 \x01(\x0e2\x1d.livekit.ParticipantInfo.KindH\x00R\x0fparticipantKind\x12\x1d\n" +
+	"\n" +
+	"track_name\x18\x05 \x01(\tR\ttrackName\x12\x18\n" +
+	"\aexclude\x18\x06 \x01(\bR\aexclude\x12/\n" +
 	"\achannel\x18\x04 \x01(\x0e2\x15.livekit.AudioChannelR\achannelB\a\n" +
 	"\x05match\"b\n" +
 	"\n" +
 	"DataConfig\x12\x1f\n" +
 	"\vcapture_all\x18\x01 \x01(\bR\n" +
 	"captureAll\x123\n" +
-	"\tselectors\x18\x02 \x03(\v2\x15.livekit.DataSelectorR\tselectors\"u\n" +
+	"\tselectors\x18\x02 \x03(\v2\x15.livekit.DataSelectorR\tselectors\"\xae\x01\n" +
 	"\fDataSelector\x12'\n" +
 	"\btrack_id\x18\x01 \x01(\tB\n" +
 	"\xbaP\atrackIDH\x00R\atrackId\x123\n" +
-	"\x14participant_identity\x18\x02 \x01(\tH\x00R\x13participantIdentityB\a\n" +
+	"\x14participant_identity\x18\x02 \x01(\tH\x00R\x13participantIdentity\x12\x1d\n" +
+	"\n" +
+	"track_name\x18\x03 \x01(\tR\ttrackName\x12\x18\n" +
+	"\aexclude\x18\x04 \x01(\bR\aexcludeB\a\n" +
 	"\x05match\"\xd2\x03\n" +
 	"\x0fEncodingOptions\x12\x14\n" +
 	"\x05width\x18\x01 \x01(\x05R\x05width\x12\x16\n" +
@@ -5352,10 +5890,14 @@ const file_livekit_egress_proto_rawDesc = "" +
 	"FileOutput\x125\n" +
 	"\tfile_type\x18\x01 \x01(\x0e2\x18.livekit.EncodedFileTypeR\bfileType\x12\x1a\n" +
 	"\bfilepath\x18\x02 \x01(\tR\bfilepath\x12)\n" +
-	"\x10disable_manifest\x18\x03 \x01(\bR\x0fdisableManifest\"W\n" +
+	"\x10disable_manifest\x18\x03 \x01(\bR\x0fdisableManifest\"\x9c\x01\n" +
 	"\fStreamOutput\x123\n" +
-	"\bprotocol\x18\x01 \x01(\x0e2\x17.livekit.StreamProtocolR\bprotocol\x12\x12\n" +
-	"\x04urls\x18\x02 \x03(\tR\x04urls\"\xa4\x04\n" +
+	"\bprotocol\x18\x01 \x01(\x0e2\x17.livekit.StreamProtocolR\bprotocol\x12\x17\n" +
+	"\x04urls\x18\x02 \x03(\tB\x03\xc8P\x01R\x04urls\x12>\n" +
+	"\fdestinations\x18\x03 \x03(\v2\x1a.livekit.StreamDestinationR\fdestinations\":\n" +
+	"\x11StreamDestination\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x15\n" +
+	"\x03url\x18\x02 \x01(\tB\x03\xc8P\x01R\x03url\"\xa4\x04\n" +
 	"\x13SegmentedFileOutput\x12:\n" +
 	"\bprotocol\x18\x01 \x01(\x0e2\x1e.livekit.SegmentedFileProtocolR\bprotocol\x12'\n" +
 	"\x0ffilename_prefix\x18\x02 \x01(\tR\x0efilenamePrefix\x12#\n" +
@@ -5391,14 +5933,14 @@ const file_livekit_egress_proto_rawDesc = "" +
 	"\x05azure\x18\x03 \x01(\v2\x18.livekit.AzureBlobUploadH\x00R\x05azure\x12/\n" +
 	"\x06aliOSS\x18\x04 \x01(\v2\x15.livekit.AliOSSUploadH\x00R\x06aliOSSB\n" +
 	"\n" +
-	"\bprovider\"\xeb\x04\n" +
-	"\bS3Upload\x12\"\n" +
+	"\bprovider\"\xf7\x04\n" +
+	"\bS3Upload\x12%\n" +
 	"\n" +
-	"access_key\x18\x01 \x01(\tB\x03\xc0P\x02R\taccessKey\x12\x1b\n" +
-	"\x06secret\x18\x02 \x01(\tB\x03\xc0P\x02R\x06secret\x12(\n" +
-	"\rsession_token\x18\v \x01(\tB\x03\xc0P\x02R\fsessionToken\x12+\n" +
-	"\x0fassume_role_arn\x18\f \x01(\tB\x03\xc0P\x01R\rassumeRoleArn\x12Q\n" +
-	"\x17assume_role_external_id\x18\r \x01(\tB\x1a\xbaP\x14assumeRoleExternalID\xc0P\x02R\x14assumeRoleExternalId\x12\x16\n" +
+	"access_key\x18\x01 \x01(\tB\x06\xc0P\x02\xc8P\x01R\taccessKey\x12\x1e\n" +
+	"\x06secret\x18\x02 \x01(\tB\x06\xc0P\x02\xc8P\x01R\x06secret\x12+\n" +
+	"\rsession_token\x18\v \x01(\tB\x06\xc0P\x02\xc8P\x01R\fsessionToken\x12+\n" +
+	"\x0fassume_role_arn\x18\f \x01(\tB\x03\xc0P\x01R\rassumeRoleArn\x12T\n" +
+	"\x17assume_role_external_id\x18\r \x01(\tB\x1d\xbaP\x14assumeRoleExternalID\xc0P\x02\xc8P\x01R\x14assumeRoleExternalId\x12\x16\n" +
 	"\x06region\x18\x03 \x01(\tR\x06region\x12\x1a\n" +
 	"\bendpoint\x18\x04 \x01(\tR\bendpoint\x12\x16\n" +
 	"\x06bucket\x18\x05 \x01(\tR\x06bucket\x12(\n" +
@@ -5410,27 +5952,27 @@ const file_livekit_egress_proto_rawDesc = "" +
 	" \x01(\v2\x14.livekit.ProxyConfigR\x05proxy\x1a;\n" +
 	"\rMetadataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"v\n" +
-	"\tGCPUpload\x12%\n" +
-	"\vcredentials\x18\x01 \x01(\tB\x03\xc0P\x02R\vcredentials\x12\x16\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"y\n" +
+	"\tGCPUpload\x12(\n" +
+	"\vcredentials\x18\x01 \x01(\tB\x06\xc0P\x02\xc8P\x01R\vcredentials\x12\x16\n" +
 	"\x06bucket\x18\x02 \x01(\tR\x06bucket\x12*\n" +
-	"\x05proxy\x18\x03 \x01(\v2\x14.livekit.ProxyConfigR\x05proxy\"\x86\x01\n" +
+	"\x05proxy\x18\x03 \x01(\v2\x14.livekit.ProxyConfigR\x05proxy\"\x89\x01\n" +
 	"\x0fAzureBlobUpload\x12&\n" +
-	"\faccount_name\x18\x01 \x01(\tB\x03\xc0P\x01R\vaccountName\x12$\n" +
-	"\vaccount_key\x18\x02 \x01(\tB\x03\xc0P\x02R\n" +
+	"\faccount_name\x18\x01 \x01(\tB\x03\xc0P\x01R\vaccountName\x12'\n" +
+	"\vaccount_key\x18\x02 \x01(\tB\x06\xc0P\x02\xc8P\x01R\n" +
 	"accountKey\x12%\n" +
-	"\x0econtainer_name\x18\x03 \x01(\tR\rcontainerName\"\x9b\x01\n" +
-	"\fAliOSSUpload\x12\"\n" +
+	"\x0econtainer_name\x18\x03 \x01(\tR\rcontainerName\"\xa1\x01\n" +
+	"\fAliOSSUpload\x12%\n" +
 	"\n" +
-	"access_key\x18\x01 \x01(\tB\x03\xc0P\x02R\taccessKey\x12\x1b\n" +
-	"\x06secret\x18\x02 \x01(\tB\x03\xc0P\x02R\x06secret\x12\x16\n" +
+	"access_key\x18\x01 \x01(\tB\x06\xc0P\x02\xc8P\x01R\taccessKey\x12\x1e\n" +
+	"\x06secret\x18\x02 \x01(\tB\x06\xc0P\x02\xc8P\x01R\x06secret\x12\x16\n" +
 	"\x06region\x18\x03 \x01(\tR\x06region\x12\x1a\n" +
 	"\bendpoint\x18\x04 \x01(\tR\bendpoint\x12\x16\n" +
-	"\x06bucket\x18\x05 \x01(\tR\x06bucket\"\\\n" +
+	"\x06bucket\x18\x05 \x01(\tR\x06bucket\"_\n" +
 	"\vProxyConfig\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1a\n" +
-	"\busername\x18\x02 \x01(\tR\busername\x12\x1f\n" +
-	"\bpassword\x18\x03 \x01(\tB\x03\xc0P\x02R\bpassword\"\xab\x01\n" +
+	"\busername\x18\x02 \x01(\tR\busername\x12\"\n" +
+	"\bpassword\x18\x03 \x01(\tB\x06\xc0P\x02\xc8P\x01R\bpassword\"\xab\x01\n" +
 	"\x11ListEgressRequest\x12\x1b\n" +
 	"\troom_name\x18\x01 \x01(\tR\broomName\x12(\n" +
 	"\tegress_id\x18\x02 \x01(\tB\v\xbaP\begressIDR\begressId\x12\x16\n" +
@@ -5480,7 +6022,7 @@ const file_livekit_egress_proto_rawDesc = "" +
 	"\x04file\x18\b \x01(\v2\x11.livekit.FileInfoB\x02\x18\x01H\x01R\x04file\x127\n" +
 	"\bsegments\x18\f \x01(\v2\x15.livekit.SegmentsInfoB\x02\x18\x01H\x01R\bsegmentsB\t\n" +
 	"\arequestB\b\n" +
-	"\x06result\"\xac\x02\n" +
+	"\x06result\"\xbc\x02\n" +
 	"\n" +
 	"StreamInfo\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x12\x1d\n" +
@@ -5491,7 +6033,8 @@ const file_livekit_egress_proto_rawDesc = "" +
 	"\x06status\x18\x05 \x01(\x0e2\x1a.livekit.StreamInfo.StatusR\x06status\x12\x14\n" +
 	"\x05error\x18\x06 \x01(\tR\x05error\x12\"\n" +
 	"\rlast_retry_at\x18\a \x01(\x03R\vlastRetryAt\x12\x18\n" +
-	"\aretries\x18\b \x01(\rR\aretries\".\n" +
+	"\aretries\x18\b \x01(\rR\aretries\x12\x0e\n" +
+	"\x02id\x18\t \x01(\tR\x02id\".\n" +
 	"\x06Status\x12\n" +
 	"\n" +
 	"\x06ACTIVE\x10\x00\x12\f\n" +
@@ -5538,7 +6081,25 @@ const file_livekit_egress_proto_rawDesc = "" +
 	"\x03gcp\x18\x03 \x01(\v2\x12.livekit.GCPUploadH\x00R\x03gcp\x120\n" +
 	"\x05azure\x18\x04 \x01(\v2\x18.livekit.AzureBlobUploadH\x00R\x05azure\x12/\n" +
 	"\x06aliOSS\x18\x06 \x01(\v2\x15.livekit.AliOSSUploadH\x00R\x06aliOSSB\b\n" +
-	"\x06output\"\xb1\x04\n" +
+	"\x06output\"\xfb\x02\n" +
+	"\x17ParticipantEgressConfig\x12.\n" +
+	"\x13prefer_screen_share\x18\x01 \x01(\bR\x11preferScreenShare\x12!\n" +
+	"\fcapture_data\x18\x02 \x01(\bR\vcaptureData\x128\n" +
+	"\x06preset\x18\x03 \x01(\x0e2\x1e.livekit.EncodingOptionsPresetH\x00R\x06preset\x126\n" +
+	"\badvanced\x18\x04 \x01(\v2\x18.livekit.EncodingOptionsH\x00R\badvanced\x12)\n" +
+	"\aoutputs\x18\x05 \x03(\v2\x0f.livekit.OutputR\aoutputs\x120\n" +
+	"\astorage\x18\x06 \x01(\v2\x16.livekit.StorageConfigR\astorage\x122\n" +
+	"\bwebhooks\x18\a \x03(\v2\x16.livekit.WebhookConfigR\bwebhooksB\n" +
+	"\n" +
+	"\bencoding\"\xa2\x02\n" +
+	"\x11TrackEgressConfig\x128\n" +
+	"\x06preset\x18\x01 \x01(\x0e2\x1e.livekit.EncodingOptionsPresetH\x00R\x06preset\x126\n" +
+	"\badvanced\x18\x02 \x01(\v2\x18.livekit.EncodingOptionsH\x00R\badvanced\x12)\n" +
+	"\aoutputs\x18\x03 \x03(\v2\x0f.livekit.OutputR\aoutputs\x120\n" +
+	"\astorage\x18\x04 \x01(\v2\x16.livekit.StorageConfigR\astorage\x122\n" +
+	"\bwebhooks\x18\x05 \x03(\v2\x16.livekit.WebhookConfigR\bwebhooksB\n" +
+	"\n" +
+	"\bencoding\"\xb1\x04\n" +
 	"\x13ExportReplayRequest\x12(\n" +
 	"\treplay_id\x18\x01 \x01(\tB\v\xbaP\breplayIDR\breplayId\x12&\n" +
 	"\x0fstart_offset_ms\x18\x02 \x01(\x03R\rstartOffsetMs\x12\"\n" +
@@ -5653,11 +6214,12 @@ const file_livekit_egress_proto_rawDesc = "" +
 	"\x06output\"W\n" +
 	"\x13UpdateLayoutRequest\x12(\n" +
 	"\tegress_id\x18\x01 \x01(\tB\v\xbaP\begressIDR\begressId\x12\x16\n" +
-	"\x06layout\x18\x02 \x01(\tR\x06layout\"\x95\x01\n" +
+	"\x06layout\x18\x02 \x01(\tR\x06layout\"\xdc\x01\n" +
 	"\x13UpdateStreamRequest\x12(\n" +
 	"\tegress_id\x18\x01 \x01(\tB\v\xbaP\begressIDR\begressId\x12&\n" +
 	"\x0fadd_output_urls\x18\x02 \x03(\tR\raddOutputUrls\x12,\n" +
-	"\x12remove_output_urls\x18\x03 \x03(\tR\x10removeOutputUrls\"9\n" +
+	"\x12remove_output_urls\x18\x03 \x03(\tR\x10removeOutputUrls\x12E\n" +
+	"\x10add_destinations\x18\x04 \x03(\v2\x1a.livekit.StreamDestinationR\x0faddDestinations\"9\n" +
 	"\x0eStreamInfoList\x12'\n" +
 	"\x04info\x18\x01 \x03(\v2\x13.livekit.StreamInfoR\x04info*W\n" +
 	"\fAudioChannel\x12\x16\n" +
@@ -5673,20 +6235,22 @@ const file_livekit_egress_proto_rawDesc = "" +
 	"\x15PORTRAIT_H264_720P_60\x10\x05\x12\x1a\n" +
 	"\x16PORTRAIT_H264_1080P_30\x10\x06\x12\x1a\n" +
 	"\x16PORTRAIT_H264_1080P_60\x10\a\x12\x0f\n" +
-	"\vPASSTHROUGH\x10\b*B\n" +
+	"\vPASSTHROUGH\x10\b*L\n" +
 	"\x0fEncodedFileType\x12\x14\n" +
 	"\x10DEFAULT_FILETYPE\x10\x00\x12\a\n" +
 	"\x03MP4\x10\x01\x12\a\n" +
 	"\x03OGG\x10\x02\x12\a\n" +
-	"\x03MP3\x10\x03*H\n" +
+	"\x03MP3\x10\x03\x12\b\n" +
+	"\x04MCAP\x10\x04*H\n" +
 	"\x0eStreamProtocol\x12\x14\n" +
 	"\x10DEFAULT_PROTOCOL\x10\x00\x12\b\n" +
 	"\x04RTMP\x10\x01\x12\a\n" +
 	"\x03SRT\x10\x02\x12\r\n" +
-	"\tWEBSOCKET\x10\x03*N\n" +
+	"\tWEBSOCKET\x10\x03*e\n" +
 	"\x15SegmentedFileProtocol\x12#\n" +
 	"\x1fDEFAULT_SEGMENTED_FILE_PROTOCOL\x10\x00\x12\x10\n" +
-	"\fHLS_PROTOCOL\x10\x01*/\n" +
+	"\fHLS_PROTOCOL\x10\x01\x12\x15\n" +
+	"\x11HLS_FMP4_PROTOCOL\x10\x02*/\n" +
 	"\x13SegmentedFileSuffix\x12\t\n" +
 	"\x05INDEX\x10\x00\x12\r\n" +
 	"\tTIMESTAMP\x10\x01*f\n" +
@@ -5736,7 +6300,7 @@ func file_livekit_egress_proto_rawDescGZIP() []byte {
 }
 
 var file_livekit_egress_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_livekit_egress_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
+var file_livekit_egress_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
 var file_livekit_egress_proto_goTypes = []any{
 	(AudioChannel)(0),                   // 0: livekit.AudioChannel
 	(EncodingOptionsPreset)(0),          // 1: livekit.EncodingOptionsPreset
@@ -5754,205 +6318,225 @@ var file_livekit_egress_proto_goTypes = []any{
 	(*WebSource)(nil),                   // 13: livekit.WebSource
 	(*MediaSource)(nil),                 // 14: livekit.MediaSource
 	(*ParticipantVideo)(nil),            // 15: livekit.ParticipantVideo
-	(*AudioConfig)(nil),                 // 16: livekit.AudioConfig
-	(*AudioRoute)(nil),                  // 17: livekit.AudioRoute
-	(*DataConfig)(nil),                  // 18: livekit.DataConfig
-	(*DataSelector)(nil),                // 19: livekit.DataSelector
-	(*EncodingOptions)(nil),             // 20: livekit.EncodingOptions
-	(*Output)(nil),                      // 21: livekit.Output
-	(*FileOutput)(nil),                  // 22: livekit.FileOutput
-	(*StreamOutput)(nil),                // 23: livekit.StreamOutput
-	(*SegmentedFileOutput)(nil),         // 24: livekit.SegmentedFileOutput
-	(*ImageOutput)(nil),                 // 25: livekit.ImageOutput
-	(*StorageConfig)(nil),               // 26: livekit.StorageConfig
-	(*S3Upload)(nil),                    // 27: livekit.S3Upload
-	(*GCPUpload)(nil),                   // 28: livekit.GCPUpload
-	(*AzureBlobUpload)(nil),             // 29: livekit.AzureBlobUpload
-	(*AliOSSUpload)(nil),                // 30: livekit.AliOSSUpload
-	(*ProxyConfig)(nil),                 // 31: livekit.ProxyConfig
-	(*ListEgressRequest)(nil),           // 32: livekit.ListEgressRequest
-	(*ListEgressResponse)(nil),          // 33: livekit.ListEgressResponse
-	(*StopEgressRequest)(nil),           // 34: livekit.StopEgressRequest
-	(*EgressInfo)(nil),                  // 35: livekit.EgressInfo
-	(*StreamInfo)(nil),                  // 36: livekit.StreamInfo
-	(*FileInfo)(nil),                    // 37: livekit.FileInfo
-	(*SegmentsInfo)(nil),                // 38: livekit.SegmentsInfo
-	(*ImagesInfo)(nil),                  // 39: livekit.ImagesInfo
-	(*AutoParticipantEgress)(nil),       // 40: livekit.AutoParticipantEgress
-	(*AutoTrackEgress)(nil),             // 41: livekit.AutoTrackEgress
-	(*ExportReplayRequest)(nil),         // 42: livekit.ExportReplayRequest
-	(*RoomCompositeEgressRequest)(nil),  // 43: livekit.RoomCompositeEgressRequest
-	(*WebEgressRequest)(nil),            // 44: livekit.WebEgressRequest
-	(*ParticipantEgressRequest)(nil),    // 45: livekit.ParticipantEgressRequest
-	(*TrackCompositeEgressRequest)(nil), // 46: livekit.TrackCompositeEgressRequest
-	(*TrackEgressRequest)(nil),          // 47: livekit.TrackEgressRequest
-	(*DirectFileOutput)(nil),            // 48: livekit.DirectFileOutput
-	(*EncodedFileOutput)(nil),           // 49: livekit.EncodedFileOutput
-	(*UpdateLayoutRequest)(nil),         // 50: livekit.UpdateLayoutRequest
-	(*UpdateStreamRequest)(nil),         // 51: livekit.UpdateStreamRequest
-	(*StreamInfoList)(nil),              // 52: livekit.StreamInfoList
-	nil,                                 // 53: livekit.S3Upload.MetadataEntry
-	(*WebhookConfig)(nil),               // 54: livekit.WebhookConfig
-	(ParticipantInfo_Kind)(0),           // 55: livekit.ParticipantInfo.Kind
-	(AudioCodec)(0),                     // 56: livekit.AudioCodec
-	(VideoCodec)(0),                     // 57: livekit.VideoCodec
-	(ImageCodec)(0),                     // 58: livekit.ImageCodec
-	(*TokenPagination)(nil),             // 59: livekit.TokenPagination
+	(*VideoConfig)(nil),                 // 16: livekit.VideoConfig
+	(*VideoSelector)(nil),               // 17: livekit.VideoSelector
+	(*AudioConfig)(nil),                 // 18: livekit.AudioConfig
+	(*AudioRoute)(nil),                  // 19: livekit.AudioRoute
+	(*DataConfig)(nil),                  // 20: livekit.DataConfig
+	(*DataSelector)(nil),                // 21: livekit.DataSelector
+	(*EncodingOptions)(nil),             // 22: livekit.EncodingOptions
+	(*Output)(nil),                      // 23: livekit.Output
+	(*FileOutput)(nil),                  // 24: livekit.FileOutput
+	(*StreamOutput)(nil),                // 25: livekit.StreamOutput
+	(*StreamDestination)(nil),           // 26: livekit.StreamDestination
+	(*SegmentedFileOutput)(nil),         // 27: livekit.SegmentedFileOutput
+	(*ImageOutput)(nil),                 // 28: livekit.ImageOutput
+	(*StorageConfig)(nil),               // 29: livekit.StorageConfig
+	(*S3Upload)(nil),                    // 30: livekit.S3Upload
+	(*GCPUpload)(nil),                   // 31: livekit.GCPUpload
+	(*AzureBlobUpload)(nil),             // 32: livekit.AzureBlobUpload
+	(*AliOSSUpload)(nil),                // 33: livekit.AliOSSUpload
+	(*ProxyConfig)(nil),                 // 34: livekit.ProxyConfig
+	(*ListEgressRequest)(nil),           // 35: livekit.ListEgressRequest
+	(*ListEgressResponse)(nil),          // 36: livekit.ListEgressResponse
+	(*StopEgressRequest)(nil),           // 37: livekit.StopEgressRequest
+	(*EgressInfo)(nil),                  // 38: livekit.EgressInfo
+	(*StreamInfo)(nil),                  // 39: livekit.StreamInfo
+	(*FileInfo)(nil),                    // 40: livekit.FileInfo
+	(*SegmentsInfo)(nil),                // 41: livekit.SegmentsInfo
+	(*ImagesInfo)(nil),                  // 42: livekit.ImagesInfo
+	(*AutoParticipantEgress)(nil),       // 43: livekit.AutoParticipantEgress
+	(*AutoTrackEgress)(nil),             // 44: livekit.AutoTrackEgress
+	(*ParticipantEgressConfig)(nil),     // 45: livekit.ParticipantEgressConfig
+	(*TrackEgressConfig)(nil),           // 46: livekit.TrackEgressConfig
+	(*ExportReplayRequest)(nil),         // 47: livekit.ExportReplayRequest
+	(*RoomCompositeEgressRequest)(nil),  // 48: livekit.RoomCompositeEgressRequest
+	(*WebEgressRequest)(nil),            // 49: livekit.WebEgressRequest
+	(*ParticipantEgressRequest)(nil),    // 50: livekit.ParticipantEgressRequest
+	(*TrackCompositeEgressRequest)(nil), // 51: livekit.TrackCompositeEgressRequest
+	(*TrackEgressRequest)(nil),          // 52: livekit.TrackEgressRequest
+	(*DirectFileOutput)(nil),            // 53: livekit.DirectFileOutput
+	(*EncodedFileOutput)(nil),           // 54: livekit.EncodedFileOutput
+	(*UpdateLayoutRequest)(nil),         // 55: livekit.UpdateLayoutRequest
+	(*UpdateStreamRequest)(nil),         // 56: livekit.UpdateStreamRequest
+	(*StreamInfoList)(nil),              // 57: livekit.StreamInfoList
+	nil,                                 // 58: livekit.S3Upload.MetadataEntry
+	(*WebhookConfig)(nil),               // 59: livekit.WebhookConfig
+	(ParticipantInfo_Kind)(0),           // 60: livekit.ParticipantInfo.Kind
+	(AudioCodec)(0),                     // 61: livekit.AudioCodec
+	(VideoCodec)(0),                     // 62: livekit.VideoCodec
+	(ImageCodec)(0),                     // 63: livekit.ImageCodec
+	(*TokenPagination)(nil),             // 64: livekit.TokenPagination
 }
 var file_livekit_egress_proto_depIdxs = []int32{
 	12,  // 0: livekit.StartEgressRequest.template:type_name -> livekit.TemplateSource
 	13,  // 1: livekit.StartEgressRequest.web:type_name -> livekit.WebSource
 	14,  // 2: livekit.StartEgressRequest.media:type_name -> livekit.MediaSource
 	1,   // 3: livekit.StartEgressRequest.preset:type_name -> livekit.EncodingOptionsPreset
-	20,  // 4: livekit.StartEgressRequest.advanced:type_name -> livekit.EncodingOptions
-	21,  // 5: livekit.StartEgressRequest.outputs:type_name -> livekit.Output
-	26,  // 6: livekit.StartEgressRequest.storage:type_name -> livekit.StorageConfig
-	54,  // 7: livekit.StartEgressRequest.webhooks:type_name -> livekit.WebhookConfig
+	22,  // 4: livekit.StartEgressRequest.advanced:type_name -> livekit.EncodingOptions
+	23,  // 5: livekit.StartEgressRequest.outputs:type_name -> livekit.Output
+	29,  // 6: livekit.StartEgressRequest.storage:type_name -> livekit.StorageConfig
+	59,  // 7: livekit.StartEgressRequest.webhooks:type_name -> livekit.WebhookConfig
 	15,  // 8: livekit.MediaSource.participant_video:type_name -> livekit.ParticipantVideo
-	16,  // 9: livekit.MediaSource.audio:type_name -> livekit.AudioConfig
-	17,  // 10: livekit.AudioConfig.routes:type_name -> livekit.AudioRoute
-	55,  // 11: livekit.AudioRoute.participant_kind:type_name -> livekit.ParticipantInfo.Kind
-	0,   // 12: livekit.AudioRoute.channel:type_name -> livekit.AudioChannel
-	19,  // 13: livekit.DataConfig.selectors:type_name -> livekit.DataSelector
-	56,  // 14: livekit.EncodingOptions.audio_codec:type_name -> livekit.AudioCodec
-	57,  // 15: livekit.EncodingOptions.video_codec:type_name -> livekit.VideoCodec
-	22,  // 16: livekit.Output.file:type_name -> livekit.FileOutput
-	23,  // 17: livekit.Output.stream:type_name -> livekit.StreamOutput
-	24,  // 18: livekit.Output.segments:type_name -> livekit.SegmentedFileOutput
-	25,  // 19: livekit.Output.images:type_name -> livekit.ImageOutput
-	26,  // 20: livekit.Output.storage:type_name -> livekit.StorageConfig
-	2,   // 21: livekit.FileOutput.file_type:type_name -> livekit.EncodedFileType
-	3,   // 22: livekit.StreamOutput.protocol:type_name -> livekit.StreamProtocol
-	4,   // 23: livekit.SegmentedFileOutput.protocol:type_name -> livekit.SegmentedFileProtocol
-	5,   // 24: livekit.SegmentedFileOutput.filename_suffix:type_name -> livekit.SegmentedFileSuffix
-	27,  // 25: livekit.SegmentedFileOutput.s3:type_name -> livekit.S3Upload
-	28,  // 26: livekit.SegmentedFileOutput.gcp:type_name -> livekit.GCPUpload
-	29,  // 27: livekit.SegmentedFileOutput.azure:type_name -> livekit.AzureBlobUpload
-	30,  // 28: livekit.SegmentedFileOutput.aliOSS:type_name -> livekit.AliOSSUpload
-	6,   // 29: livekit.ImageOutput.filename_suffix:type_name -> livekit.ImageFileSuffix
-	58,  // 30: livekit.ImageOutput.image_codec:type_name -> livekit.ImageCodec
-	27,  // 31: livekit.ImageOutput.s3:type_name -> livekit.S3Upload
-	28,  // 32: livekit.ImageOutput.gcp:type_name -> livekit.GCPUpload
-	29,  // 33: livekit.ImageOutput.azure:type_name -> livekit.AzureBlobUpload
-	30,  // 34: livekit.ImageOutput.aliOSS:type_name -> livekit.AliOSSUpload
-	27,  // 35: livekit.StorageConfig.s3:type_name -> livekit.S3Upload
-	28,  // 36: livekit.StorageConfig.gcp:type_name -> livekit.GCPUpload
-	29,  // 37: livekit.StorageConfig.azure:type_name -> livekit.AzureBlobUpload
-	30,  // 38: livekit.StorageConfig.aliOSS:type_name -> livekit.AliOSSUpload
-	53,  // 39: livekit.S3Upload.metadata:type_name -> livekit.S3Upload.MetadataEntry
-	31,  // 40: livekit.S3Upload.proxy:type_name -> livekit.ProxyConfig
-	31,  // 41: livekit.GCPUpload.proxy:type_name -> livekit.ProxyConfig
-	59,  // 42: livekit.ListEgressRequest.page_token:type_name -> livekit.TokenPagination
-	35,  // 43: livekit.ListEgressResponse.items:type_name -> livekit.EgressInfo
-	59,  // 44: livekit.ListEgressResponse.next_page_token:type_name -> livekit.TokenPagination
-	7,   // 45: livekit.EgressInfo.source_type:type_name -> livekit.EgressSourceType
-	8,   // 46: livekit.EgressInfo.status:type_name -> livekit.EgressStatus
-	11,  // 47: livekit.EgressInfo.egress:type_name -> livekit.StartEgressRequest
-	42,  // 48: livekit.EgressInfo.replay:type_name -> livekit.ExportReplayRequest
-	43,  // 49: livekit.EgressInfo.room_composite:type_name -> livekit.RoomCompositeEgressRequest
-	44,  // 50: livekit.EgressInfo.web:type_name -> livekit.WebEgressRequest
-	45,  // 51: livekit.EgressInfo.participant:type_name -> livekit.ParticipantEgressRequest
-	46,  // 52: livekit.EgressInfo.track_composite:type_name -> livekit.TrackCompositeEgressRequest
-	47,  // 53: livekit.EgressInfo.track:type_name -> livekit.TrackEgressRequest
-	36,  // 54: livekit.EgressInfo.stream_results:type_name -> livekit.StreamInfo
-	37,  // 55: livekit.EgressInfo.file_results:type_name -> livekit.FileInfo
-	38,  // 56: livekit.EgressInfo.segment_results:type_name -> livekit.SegmentsInfo
-	39,  // 57: livekit.EgressInfo.image_results:type_name -> livekit.ImagesInfo
-	52,  // 58: livekit.EgressInfo.stream:type_name -> livekit.StreamInfoList
-	37,  // 59: livekit.EgressInfo.file:type_name -> livekit.FileInfo
-	38,  // 60: livekit.EgressInfo.segments:type_name -> livekit.SegmentsInfo
-	10,  // 61: livekit.StreamInfo.status:type_name -> livekit.StreamInfo.Status
-	1,   // 62: livekit.AutoParticipantEgress.preset:type_name -> livekit.EncodingOptionsPreset
-	20,  // 63: livekit.AutoParticipantEgress.advanced:type_name -> livekit.EncodingOptions
-	49,  // 64: livekit.AutoParticipantEgress.file_outputs:type_name -> livekit.EncodedFileOutput
-	24,  // 65: livekit.AutoParticipantEgress.segment_outputs:type_name -> livekit.SegmentedFileOutput
-	27,  // 66: livekit.AutoTrackEgress.s3:type_name -> livekit.S3Upload
-	28,  // 67: livekit.AutoTrackEgress.gcp:type_name -> livekit.GCPUpload
-	29,  // 68: livekit.AutoTrackEgress.azure:type_name -> livekit.AzureBlobUpload
-	30,  // 69: livekit.AutoTrackEgress.aliOSS:type_name -> livekit.AliOSSUpload
-	12,  // 70: livekit.ExportReplayRequest.template:type_name -> livekit.TemplateSource
-	13,  // 71: livekit.ExportReplayRequest.web:type_name -> livekit.WebSource
-	14,  // 72: livekit.ExportReplayRequest.media:type_name -> livekit.MediaSource
-	1,   // 73: livekit.ExportReplayRequest.preset:type_name -> livekit.EncodingOptionsPreset
-	20,  // 74: livekit.ExportReplayRequest.advanced:type_name -> livekit.EncodingOptions
-	21,  // 75: livekit.ExportReplayRequest.outputs:type_name -> livekit.Output
-	26,  // 76: livekit.ExportReplayRequest.storage:type_name -> livekit.StorageConfig
-	54,  // 77: livekit.ExportReplayRequest.webhooks:type_name -> livekit.WebhookConfig
-	9,   // 78: livekit.RoomCompositeEgressRequest.audio_mixing:type_name -> livekit.AudioMixing
-	49,  // 79: livekit.RoomCompositeEgressRequest.file:type_name -> livekit.EncodedFileOutput
-	23,  // 80: livekit.RoomCompositeEgressRequest.stream:type_name -> livekit.StreamOutput
-	24,  // 81: livekit.RoomCompositeEgressRequest.segments:type_name -> livekit.SegmentedFileOutput
-	1,   // 82: livekit.RoomCompositeEgressRequest.preset:type_name -> livekit.EncodingOptionsPreset
-	20,  // 83: livekit.RoomCompositeEgressRequest.advanced:type_name -> livekit.EncodingOptions
-	49,  // 84: livekit.RoomCompositeEgressRequest.file_outputs:type_name -> livekit.EncodedFileOutput
-	23,  // 85: livekit.RoomCompositeEgressRequest.stream_outputs:type_name -> livekit.StreamOutput
-	24,  // 86: livekit.RoomCompositeEgressRequest.segment_outputs:type_name -> livekit.SegmentedFileOutput
-	25,  // 87: livekit.RoomCompositeEgressRequest.image_outputs:type_name -> livekit.ImageOutput
-	54,  // 88: livekit.RoomCompositeEgressRequest.webhooks:type_name -> livekit.WebhookConfig
-	49,  // 89: livekit.WebEgressRequest.file:type_name -> livekit.EncodedFileOutput
-	23,  // 90: livekit.WebEgressRequest.stream:type_name -> livekit.StreamOutput
-	24,  // 91: livekit.WebEgressRequest.segments:type_name -> livekit.SegmentedFileOutput
-	1,   // 92: livekit.WebEgressRequest.preset:type_name -> livekit.EncodingOptionsPreset
-	20,  // 93: livekit.WebEgressRequest.advanced:type_name -> livekit.EncodingOptions
-	49,  // 94: livekit.WebEgressRequest.file_outputs:type_name -> livekit.EncodedFileOutput
-	23,  // 95: livekit.WebEgressRequest.stream_outputs:type_name -> livekit.StreamOutput
-	24,  // 96: livekit.WebEgressRequest.segment_outputs:type_name -> livekit.SegmentedFileOutput
-	25,  // 97: livekit.WebEgressRequest.image_outputs:type_name -> livekit.ImageOutput
-	54,  // 98: livekit.WebEgressRequest.webhooks:type_name -> livekit.WebhookConfig
-	1,   // 99: livekit.ParticipantEgressRequest.preset:type_name -> livekit.EncodingOptionsPreset
-	20,  // 100: livekit.ParticipantEgressRequest.advanced:type_name -> livekit.EncodingOptions
-	49,  // 101: livekit.ParticipantEgressRequest.file_outputs:type_name -> livekit.EncodedFileOutput
-	23,  // 102: livekit.ParticipantEgressRequest.stream_outputs:type_name -> livekit.StreamOutput
-	24,  // 103: livekit.ParticipantEgressRequest.segment_outputs:type_name -> livekit.SegmentedFileOutput
-	25,  // 104: livekit.ParticipantEgressRequest.image_outputs:type_name -> livekit.ImageOutput
-	54,  // 105: livekit.ParticipantEgressRequest.webhooks:type_name -> livekit.WebhookConfig
-	49,  // 106: livekit.TrackCompositeEgressRequest.file:type_name -> livekit.EncodedFileOutput
-	23,  // 107: livekit.TrackCompositeEgressRequest.stream:type_name -> livekit.StreamOutput
-	24,  // 108: livekit.TrackCompositeEgressRequest.segments:type_name -> livekit.SegmentedFileOutput
-	1,   // 109: livekit.TrackCompositeEgressRequest.preset:type_name -> livekit.EncodingOptionsPreset
-	20,  // 110: livekit.TrackCompositeEgressRequest.advanced:type_name -> livekit.EncodingOptions
-	49,  // 111: livekit.TrackCompositeEgressRequest.file_outputs:type_name -> livekit.EncodedFileOutput
-	23,  // 112: livekit.TrackCompositeEgressRequest.stream_outputs:type_name -> livekit.StreamOutput
-	24,  // 113: livekit.TrackCompositeEgressRequest.segment_outputs:type_name -> livekit.SegmentedFileOutput
-	25,  // 114: livekit.TrackCompositeEgressRequest.image_outputs:type_name -> livekit.ImageOutput
-	54,  // 115: livekit.TrackCompositeEgressRequest.webhooks:type_name -> livekit.WebhookConfig
-	48,  // 116: livekit.TrackEgressRequest.file:type_name -> livekit.DirectFileOutput
-	54,  // 117: livekit.TrackEgressRequest.webhooks:type_name -> livekit.WebhookConfig
-	27,  // 118: livekit.DirectFileOutput.s3:type_name -> livekit.S3Upload
-	28,  // 119: livekit.DirectFileOutput.gcp:type_name -> livekit.GCPUpload
-	29,  // 120: livekit.DirectFileOutput.azure:type_name -> livekit.AzureBlobUpload
-	30,  // 121: livekit.DirectFileOutput.aliOSS:type_name -> livekit.AliOSSUpload
-	2,   // 122: livekit.EncodedFileOutput.file_type:type_name -> livekit.EncodedFileType
-	27,  // 123: livekit.EncodedFileOutput.s3:type_name -> livekit.S3Upload
-	28,  // 124: livekit.EncodedFileOutput.gcp:type_name -> livekit.GCPUpload
-	29,  // 125: livekit.EncodedFileOutput.azure:type_name -> livekit.AzureBlobUpload
-	30,  // 126: livekit.EncodedFileOutput.aliOSS:type_name -> livekit.AliOSSUpload
-	36,  // 127: livekit.StreamInfoList.info:type_name -> livekit.StreamInfo
-	11,  // 128: livekit.Egress.StartEgress:input_type -> livekit.StartEgressRequest
-	50,  // 129: livekit.Egress.UpdateLayout:input_type -> livekit.UpdateLayoutRequest
-	51,  // 130: livekit.Egress.UpdateStream:input_type -> livekit.UpdateStreamRequest
-	32,  // 131: livekit.Egress.ListEgress:input_type -> livekit.ListEgressRequest
-	34,  // 132: livekit.Egress.StopEgress:input_type -> livekit.StopEgressRequest
-	43,  // 133: livekit.Egress.StartRoomCompositeEgress:input_type -> livekit.RoomCompositeEgressRequest
-	44,  // 134: livekit.Egress.StartWebEgress:input_type -> livekit.WebEgressRequest
-	45,  // 135: livekit.Egress.StartParticipantEgress:input_type -> livekit.ParticipantEgressRequest
-	46,  // 136: livekit.Egress.StartTrackCompositeEgress:input_type -> livekit.TrackCompositeEgressRequest
-	47,  // 137: livekit.Egress.StartTrackEgress:input_type -> livekit.TrackEgressRequest
-	35,  // 138: livekit.Egress.StartEgress:output_type -> livekit.EgressInfo
-	35,  // 139: livekit.Egress.UpdateLayout:output_type -> livekit.EgressInfo
-	35,  // 140: livekit.Egress.UpdateStream:output_type -> livekit.EgressInfo
-	33,  // 141: livekit.Egress.ListEgress:output_type -> livekit.ListEgressResponse
-	35,  // 142: livekit.Egress.StopEgress:output_type -> livekit.EgressInfo
-	35,  // 143: livekit.Egress.StartRoomCompositeEgress:output_type -> livekit.EgressInfo
-	35,  // 144: livekit.Egress.StartWebEgress:output_type -> livekit.EgressInfo
-	35,  // 145: livekit.Egress.StartParticipantEgress:output_type -> livekit.EgressInfo
-	35,  // 146: livekit.Egress.StartTrackCompositeEgress:output_type -> livekit.EgressInfo
-	35,  // 147: livekit.Egress.StartTrackEgress:output_type -> livekit.EgressInfo
-	138, // [138:148] is the sub-list for method output_type
-	128, // [128:138] is the sub-list for method input_type
-	128, // [128:128] is the sub-list for extension type_name
-	128, // [128:128] is the sub-list for extension extendee
-	0,   // [0:128] is the sub-list for field type_name
+	16,  // 9: livekit.MediaSource.videos:type_name -> livekit.VideoConfig
+	18,  // 10: livekit.MediaSource.audio:type_name -> livekit.AudioConfig
+	20,  // 11: livekit.MediaSource.data:type_name -> livekit.DataConfig
+	17,  // 12: livekit.VideoConfig.selectors:type_name -> livekit.VideoSelector
+	19,  // 13: livekit.AudioConfig.routes:type_name -> livekit.AudioRoute
+	60,  // 14: livekit.AudioRoute.participant_kind:type_name -> livekit.ParticipantInfo.Kind
+	0,   // 15: livekit.AudioRoute.channel:type_name -> livekit.AudioChannel
+	21,  // 16: livekit.DataConfig.selectors:type_name -> livekit.DataSelector
+	61,  // 17: livekit.EncodingOptions.audio_codec:type_name -> livekit.AudioCodec
+	62,  // 18: livekit.EncodingOptions.video_codec:type_name -> livekit.VideoCodec
+	24,  // 19: livekit.Output.file:type_name -> livekit.FileOutput
+	25,  // 20: livekit.Output.stream:type_name -> livekit.StreamOutput
+	27,  // 21: livekit.Output.segments:type_name -> livekit.SegmentedFileOutput
+	28,  // 22: livekit.Output.images:type_name -> livekit.ImageOutput
+	29,  // 23: livekit.Output.storage:type_name -> livekit.StorageConfig
+	2,   // 24: livekit.FileOutput.file_type:type_name -> livekit.EncodedFileType
+	3,   // 25: livekit.StreamOutput.protocol:type_name -> livekit.StreamProtocol
+	26,  // 26: livekit.StreamOutput.destinations:type_name -> livekit.StreamDestination
+	4,   // 27: livekit.SegmentedFileOutput.protocol:type_name -> livekit.SegmentedFileProtocol
+	5,   // 28: livekit.SegmentedFileOutput.filename_suffix:type_name -> livekit.SegmentedFileSuffix
+	30,  // 29: livekit.SegmentedFileOutput.s3:type_name -> livekit.S3Upload
+	31,  // 30: livekit.SegmentedFileOutput.gcp:type_name -> livekit.GCPUpload
+	32,  // 31: livekit.SegmentedFileOutput.azure:type_name -> livekit.AzureBlobUpload
+	33,  // 32: livekit.SegmentedFileOutput.aliOSS:type_name -> livekit.AliOSSUpload
+	6,   // 33: livekit.ImageOutput.filename_suffix:type_name -> livekit.ImageFileSuffix
+	63,  // 34: livekit.ImageOutput.image_codec:type_name -> livekit.ImageCodec
+	30,  // 35: livekit.ImageOutput.s3:type_name -> livekit.S3Upload
+	31,  // 36: livekit.ImageOutput.gcp:type_name -> livekit.GCPUpload
+	32,  // 37: livekit.ImageOutput.azure:type_name -> livekit.AzureBlobUpload
+	33,  // 38: livekit.ImageOutput.aliOSS:type_name -> livekit.AliOSSUpload
+	30,  // 39: livekit.StorageConfig.s3:type_name -> livekit.S3Upload
+	31,  // 40: livekit.StorageConfig.gcp:type_name -> livekit.GCPUpload
+	32,  // 41: livekit.StorageConfig.azure:type_name -> livekit.AzureBlobUpload
+	33,  // 42: livekit.StorageConfig.aliOSS:type_name -> livekit.AliOSSUpload
+	58,  // 43: livekit.S3Upload.metadata:type_name -> livekit.S3Upload.MetadataEntry
+	34,  // 44: livekit.S3Upload.proxy:type_name -> livekit.ProxyConfig
+	34,  // 45: livekit.GCPUpload.proxy:type_name -> livekit.ProxyConfig
+	64,  // 46: livekit.ListEgressRequest.page_token:type_name -> livekit.TokenPagination
+	38,  // 47: livekit.ListEgressResponse.items:type_name -> livekit.EgressInfo
+	64,  // 48: livekit.ListEgressResponse.next_page_token:type_name -> livekit.TokenPagination
+	7,   // 49: livekit.EgressInfo.source_type:type_name -> livekit.EgressSourceType
+	8,   // 50: livekit.EgressInfo.status:type_name -> livekit.EgressStatus
+	11,  // 51: livekit.EgressInfo.egress:type_name -> livekit.StartEgressRequest
+	47,  // 52: livekit.EgressInfo.replay:type_name -> livekit.ExportReplayRequest
+	48,  // 53: livekit.EgressInfo.room_composite:type_name -> livekit.RoomCompositeEgressRequest
+	49,  // 54: livekit.EgressInfo.web:type_name -> livekit.WebEgressRequest
+	50,  // 55: livekit.EgressInfo.participant:type_name -> livekit.ParticipantEgressRequest
+	51,  // 56: livekit.EgressInfo.track_composite:type_name -> livekit.TrackCompositeEgressRequest
+	52,  // 57: livekit.EgressInfo.track:type_name -> livekit.TrackEgressRequest
+	39,  // 58: livekit.EgressInfo.stream_results:type_name -> livekit.StreamInfo
+	40,  // 59: livekit.EgressInfo.file_results:type_name -> livekit.FileInfo
+	41,  // 60: livekit.EgressInfo.segment_results:type_name -> livekit.SegmentsInfo
+	42,  // 61: livekit.EgressInfo.image_results:type_name -> livekit.ImagesInfo
+	57,  // 62: livekit.EgressInfo.stream:type_name -> livekit.StreamInfoList
+	40,  // 63: livekit.EgressInfo.file:type_name -> livekit.FileInfo
+	41,  // 64: livekit.EgressInfo.segments:type_name -> livekit.SegmentsInfo
+	10,  // 65: livekit.StreamInfo.status:type_name -> livekit.StreamInfo.Status
+	1,   // 66: livekit.AutoParticipantEgress.preset:type_name -> livekit.EncodingOptionsPreset
+	22,  // 67: livekit.AutoParticipantEgress.advanced:type_name -> livekit.EncodingOptions
+	54,  // 68: livekit.AutoParticipantEgress.file_outputs:type_name -> livekit.EncodedFileOutput
+	27,  // 69: livekit.AutoParticipantEgress.segment_outputs:type_name -> livekit.SegmentedFileOutput
+	30,  // 70: livekit.AutoTrackEgress.s3:type_name -> livekit.S3Upload
+	31,  // 71: livekit.AutoTrackEgress.gcp:type_name -> livekit.GCPUpload
+	32,  // 72: livekit.AutoTrackEgress.azure:type_name -> livekit.AzureBlobUpload
+	33,  // 73: livekit.AutoTrackEgress.aliOSS:type_name -> livekit.AliOSSUpload
+	1,   // 74: livekit.ParticipantEgressConfig.preset:type_name -> livekit.EncodingOptionsPreset
+	22,  // 75: livekit.ParticipantEgressConfig.advanced:type_name -> livekit.EncodingOptions
+	23,  // 76: livekit.ParticipantEgressConfig.outputs:type_name -> livekit.Output
+	29,  // 77: livekit.ParticipantEgressConfig.storage:type_name -> livekit.StorageConfig
+	59,  // 78: livekit.ParticipantEgressConfig.webhooks:type_name -> livekit.WebhookConfig
+	1,   // 79: livekit.TrackEgressConfig.preset:type_name -> livekit.EncodingOptionsPreset
+	22,  // 80: livekit.TrackEgressConfig.advanced:type_name -> livekit.EncodingOptions
+	23,  // 81: livekit.TrackEgressConfig.outputs:type_name -> livekit.Output
+	29,  // 82: livekit.TrackEgressConfig.storage:type_name -> livekit.StorageConfig
+	59,  // 83: livekit.TrackEgressConfig.webhooks:type_name -> livekit.WebhookConfig
+	12,  // 84: livekit.ExportReplayRequest.template:type_name -> livekit.TemplateSource
+	13,  // 85: livekit.ExportReplayRequest.web:type_name -> livekit.WebSource
+	14,  // 86: livekit.ExportReplayRequest.media:type_name -> livekit.MediaSource
+	1,   // 87: livekit.ExportReplayRequest.preset:type_name -> livekit.EncodingOptionsPreset
+	22,  // 88: livekit.ExportReplayRequest.advanced:type_name -> livekit.EncodingOptions
+	23,  // 89: livekit.ExportReplayRequest.outputs:type_name -> livekit.Output
+	29,  // 90: livekit.ExportReplayRequest.storage:type_name -> livekit.StorageConfig
+	59,  // 91: livekit.ExportReplayRequest.webhooks:type_name -> livekit.WebhookConfig
+	9,   // 92: livekit.RoomCompositeEgressRequest.audio_mixing:type_name -> livekit.AudioMixing
+	54,  // 93: livekit.RoomCompositeEgressRequest.file:type_name -> livekit.EncodedFileOutput
+	25,  // 94: livekit.RoomCompositeEgressRequest.stream:type_name -> livekit.StreamOutput
+	27,  // 95: livekit.RoomCompositeEgressRequest.segments:type_name -> livekit.SegmentedFileOutput
+	1,   // 96: livekit.RoomCompositeEgressRequest.preset:type_name -> livekit.EncodingOptionsPreset
+	22,  // 97: livekit.RoomCompositeEgressRequest.advanced:type_name -> livekit.EncodingOptions
+	54,  // 98: livekit.RoomCompositeEgressRequest.file_outputs:type_name -> livekit.EncodedFileOutput
+	25,  // 99: livekit.RoomCompositeEgressRequest.stream_outputs:type_name -> livekit.StreamOutput
+	27,  // 100: livekit.RoomCompositeEgressRequest.segment_outputs:type_name -> livekit.SegmentedFileOutput
+	28,  // 101: livekit.RoomCompositeEgressRequest.image_outputs:type_name -> livekit.ImageOutput
+	59,  // 102: livekit.RoomCompositeEgressRequest.webhooks:type_name -> livekit.WebhookConfig
+	54,  // 103: livekit.WebEgressRequest.file:type_name -> livekit.EncodedFileOutput
+	25,  // 104: livekit.WebEgressRequest.stream:type_name -> livekit.StreamOutput
+	27,  // 105: livekit.WebEgressRequest.segments:type_name -> livekit.SegmentedFileOutput
+	1,   // 106: livekit.WebEgressRequest.preset:type_name -> livekit.EncodingOptionsPreset
+	22,  // 107: livekit.WebEgressRequest.advanced:type_name -> livekit.EncodingOptions
+	54,  // 108: livekit.WebEgressRequest.file_outputs:type_name -> livekit.EncodedFileOutput
+	25,  // 109: livekit.WebEgressRequest.stream_outputs:type_name -> livekit.StreamOutput
+	27,  // 110: livekit.WebEgressRequest.segment_outputs:type_name -> livekit.SegmentedFileOutput
+	28,  // 111: livekit.WebEgressRequest.image_outputs:type_name -> livekit.ImageOutput
+	59,  // 112: livekit.WebEgressRequest.webhooks:type_name -> livekit.WebhookConfig
+	1,   // 113: livekit.ParticipantEgressRequest.preset:type_name -> livekit.EncodingOptionsPreset
+	22,  // 114: livekit.ParticipantEgressRequest.advanced:type_name -> livekit.EncodingOptions
+	54,  // 115: livekit.ParticipantEgressRequest.file_outputs:type_name -> livekit.EncodedFileOutput
+	25,  // 116: livekit.ParticipantEgressRequest.stream_outputs:type_name -> livekit.StreamOutput
+	27,  // 117: livekit.ParticipantEgressRequest.segment_outputs:type_name -> livekit.SegmentedFileOutput
+	28,  // 118: livekit.ParticipantEgressRequest.image_outputs:type_name -> livekit.ImageOutput
+	59,  // 119: livekit.ParticipantEgressRequest.webhooks:type_name -> livekit.WebhookConfig
+	54,  // 120: livekit.TrackCompositeEgressRequest.file:type_name -> livekit.EncodedFileOutput
+	25,  // 121: livekit.TrackCompositeEgressRequest.stream:type_name -> livekit.StreamOutput
+	27,  // 122: livekit.TrackCompositeEgressRequest.segments:type_name -> livekit.SegmentedFileOutput
+	1,   // 123: livekit.TrackCompositeEgressRequest.preset:type_name -> livekit.EncodingOptionsPreset
+	22,  // 124: livekit.TrackCompositeEgressRequest.advanced:type_name -> livekit.EncodingOptions
+	54,  // 125: livekit.TrackCompositeEgressRequest.file_outputs:type_name -> livekit.EncodedFileOutput
+	25,  // 126: livekit.TrackCompositeEgressRequest.stream_outputs:type_name -> livekit.StreamOutput
+	27,  // 127: livekit.TrackCompositeEgressRequest.segment_outputs:type_name -> livekit.SegmentedFileOutput
+	28,  // 128: livekit.TrackCompositeEgressRequest.image_outputs:type_name -> livekit.ImageOutput
+	59,  // 129: livekit.TrackCompositeEgressRequest.webhooks:type_name -> livekit.WebhookConfig
+	53,  // 130: livekit.TrackEgressRequest.file:type_name -> livekit.DirectFileOutput
+	59,  // 131: livekit.TrackEgressRequest.webhooks:type_name -> livekit.WebhookConfig
+	30,  // 132: livekit.DirectFileOutput.s3:type_name -> livekit.S3Upload
+	31,  // 133: livekit.DirectFileOutput.gcp:type_name -> livekit.GCPUpload
+	32,  // 134: livekit.DirectFileOutput.azure:type_name -> livekit.AzureBlobUpload
+	33,  // 135: livekit.DirectFileOutput.aliOSS:type_name -> livekit.AliOSSUpload
+	2,   // 136: livekit.EncodedFileOutput.file_type:type_name -> livekit.EncodedFileType
+	30,  // 137: livekit.EncodedFileOutput.s3:type_name -> livekit.S3Upload
+	31,  // 138: livekit.EncodedFileOutput.gcp:type_name -> livekit.GCPUpload
+	32,  // 139: livekit.EncodedFileOutput.azure:type_name -> livekit.AzureBlobUpload
+	33,  // 140: livekit.EncodedFileOutput.aliOSS:type_name -> livekit.AliOSSUpload
+	26,  // 141: livekit.UpdateStreamRequest.add_destinations:type_name -> livekit.StreamDestination
+	39,  // 142: livekit.StreamInfoList.info:type_name -> livekit.StreamInfo
+	11,  // 143: livekit.Egress.StartEgress:input_type -> livekit.StartEgressRequest
+	55,  // 144: livekit.Egress.UpdateLayout:input_type -> livekit.UpdateLayoutRequest
+	56,  // 145: livekit.Egress.UpdateStream:input_type -> livekit.UpdateStreamRequest
+	35,  // 146: livekit.Egress.ListEgress:input_type -> livekit.ListEgressRequest
+	37,  // 147: livekit.Egress.StopEgress:input_type -> livekit.StopEgressRequest
+	48,  // 148: livekit.Egress.StartRoomCompositeEgress:input_type -> livekit.RoomCompositeEgressRequest
+	49,  // 149: livekit.Egress.StartWebEgress:input_type -> livekit.WebEgressRequest
+	50,  // 150: livekit.Egress.StartParticipantEgress:input_type -> livekit.ParticipantEgressRequest
+	51,  // 151: livekit.Egress.StartTrackCompositeEgress:input_type -> livekit.TrackCompositeEgressRequest
+	52,  // 152: livekit.Egress.StartTrackEgress:input_type -> livekit.TrackEgressRequest
+	38,  // 153: livekit.Egress.StartEgress:output_type -> livekit.EgressInfo
+	38,  // 154: livekit.Egress.UpdateLayout:output_type -> livekit.EgressInfo
+	38,  // 155: livekit.Egress.UpdateStream:output_type -> livekit.EgressInfo
+	36,  // 156: livekit.Egress.ListEgress:output_type -> livekit.ListEgressResponse
+	38,  // 157: livekit.Egress.StopEgress:output_type -> livekit.EgressInfo
+	38,  // 158: livekit.Egress.StartRoomCompositeEgress:output_type -> livekit.EgressInfo
+	38,  // 159: livekit.Egress.StartWebEgress:output_type -> livekit.EgressInfo
+	38,  // 160: livekit.Egress.StartParticipantEgress:output_type -> livekit.EgressInfo
+	38,  // 161: livekit.Egress.StartTrackCompositeEgress:output_type -> livekit.EgressInfo
+	38,  // 162: livekit.Egress.StartTrackEgress:output_type -> livekit.EgressInfo
+	153, // [153:163] is the sub-list for method output_type
+	143, // [143:153] is the sub-list for method input_type
+	143, // [143:143] is the sub-list for extension type_name
+	143, // [143:143] is the sub-list for extension extendee
+	0,   // [0:143] is the sub-list for field type_name
 }
 
 func init() { file_livekit_egress_proto_init() }
@@ -5971,41 +6555,46 @@ func file_livekit_egress_proto_init() {
 	file_livekit_egress_proto_msgTypes[3].OneofWrappers = []any{
 		(*MediaSource_VideoTrackId)(nil),
 		(*MediaSource_ParticipantVideo)(nil),
+		(*MediaSource_Videos)(nil),
 	}
 	file_livekit_egress_proto_msgTypes[6].OneofWrappers = []any{
+		(*VideoSelector_TrackId)(nil),
+		(*VideoSelector_ParticipantIdentity)(nil),
+	}
+	file_livekit_egress_proto_msgTypes[8].OneofWrappers = []any{
 		(*AudioRoute_TrackId)(nil),
 		(*AudioRoute_ParticipantIdentity)(nil),
 		(*AudioRoute_ParticipantKind)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[8].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[10].OneofWrappers = []any{
 		(*DataSelector_TrackId)(nil),
 		(*DataSelector_ParticipantIdentity)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[10].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[12].OneofWrappers = []any{
 		(*Output_File)(nil),
 		(*Output_Stream)(nil),
 		(*Output_Segments)(nil),
 		(*Output_Images)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[13].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[16].OneofWrappers = []any{
 		(*SegmentedFileOutput_S3)(nil),
 		(*SegmentedFileOutput_Gcp)(nil),
 		(*SegmentedFileOutput_Azure)(nil),
 		(*SegmentedFileOutput_AliOSS)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[14].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[17].OneofWrappers = []any{
 		(*ImageOutput_S3)(nil),
 		(*ImageOutput_Gcp)(nil),
 		(*ImageOutput_Azure)(nil),
 		(*ImageOutput_AliOSS)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[15].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[18].OneofWrappers = []any{
 		(*StorageConfig_S3)(nil),
 		(*StorageConfig_Gcp)(nil),
 		(*StorageConfig_Azure)(nil),
 		(*StorageConfig_AliOSS)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[24].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[27].OneofWrappers = []any{
 		(*EgressInfo_Egress)(nil),
 		(*EgressInfo_Replay)(nil),
 		(*EgressInfo_RoomComposite)(nil),
@@ -6017,59 +6606,67 @@ func file_livekit_egress_proto_init() {
 		(*EgressInfo_File)(nil),
 		(*EgressInfo_Segments)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[29].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[32].OneofWrappers = []any{
 		(*AutoParticipantEgress_Preset)(nil),
 		(*AutoParticipantEgress_Advanced)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[30].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[33].OneofWrappers = []any{
 		(*AutoTrackEgress_S3)(nil),
 		(*AutoTrackEgress_Gcp)(nil),
 		(*AutoTrackEgress_Azure)(nil),
 		(*AutoTrackEgress_AliOSS)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[31].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[34].OneofWrappers = []any{
+		(*ParticipantEgressConfig_Preset)(nil),
+		(*ParticipantEgressConfig_Advanced)(nil),
+	}
+	file_livekit_egress_proto_msgTypes[35].OneofWrappers = []any{
+		(*TrackEgressConfig_Preset)(nil),
+		(*TrackEgressConfig_Advanced)(nil),
+	}
+	file_livekit_egress_proto_msgTypes[36].OneofWrappers = []any{
 		(*ExportReplayRequest_Template)(nil),
 		(*ExportReplayRequest_Web)(nil),
 		(*ExportReplayRequest_Media)(nil),
 		(*ExportReplayRequest_Preset)(nil),
 		(*ExportReplayRequest_Advanced)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[32].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[37].OneofWrappers = []any{
 		(*RoomCompositeEgressRequest_File)(nil),
 		(*RoomCompositeEgressRequest_Stream)(nil),
 		(*RoomCompositeEgressRequest_Segments)(nil),
 		(*RoomCompositeEgressRequest_Preset)(nil),
 		(*RoomCompositeEgressRequest_Advanced)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[33].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[38].OneofWrappers = []any{
 		(*WebEgressRequest_File)(nil),
 		(*WebEgressRequest_Stream)(nil),
 		(*WebEgressRequest_Segments)(nil),
 		(*WebEgressRequest_Preset)(nil),
 		(*WebEgressRequest_Advanced)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[34].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[39].OneofWrappers = []any{
 		(*ParticipantEgressRequest_Preset)(nil),
 		(*ParticipantEgressRequest_Advanced)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[35].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[40].OneofWrappers = []any{
 		(*TrackCompositeEgressRequest_File)(nil),
 		(*TrackCompositeEgressRequest_Stream)(nil),
 		(*TrackCompositeEgressRequest_Segments)(nil),
 		(*TrackCompositeEgressRequest_Preset)(nil),
 		(*TrackCompositeEgressRequest_Advanced)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[36].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[41].OneofWrappers = []any{
 		(*TrackEgressRequest_File)(nil),
 		(*TrackEgressRequest_WebsocketUrl)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[37].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[42].OneofWrappers = []any{
 		(*DirectFileOutput_S3)(nil),
 		(*DirectFileOutput_Gcp)(nil),
 		(*DirectFileOutput_Azure)(nil),
 		(*DirectFileOutput_AliOSS)(nil),
 	}
-	file_livekit_egress_proto_msgTypes[38].OneofWrappers = []any{
+	file_livekit_egress_proto_msgTypes[43].OneofWrappers = []any{
 		(*EncodedFileOutput_S3)(nil),
 		(*EncodedFileOutput_Gcp)(nil),
 		(*EncodedFileOutput_Azure)(nil),
@@ -6081,7 +6678,7 @@ func file_livekit_egress_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_livekit_egress_proto_rawDesc), len(file_livekit_egress_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   43,
+			NumMessages:   48,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

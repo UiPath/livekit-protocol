@@ -17,6 +17,7 @@ syntax = "proto3";
 package livekit;
 
 import "livekit_models.proto";
+import "exposure/options.proto";
 import "logger/options.proto";
 
 option go_package = "github.com/livekit/protocol/livekit";
@@ -97,9 +98,11 @@ message MediaSource {
   oneof video {
     string video_track_id = 1 [(logger.name) = "videoTrackID"];
     ParticipantVideo participant_video = 2;
+    // Multiple independent video tracks; requires an MCAP file output
+    VideoConfig videos = 5;
   }
   AudioConfig audio = 3;
-  // TODO: DataConfig data = 4;
+  DataConfig data = 4;
 }
 
 // --- Video Configuration ---
@@ -107,6 +110,20 @@ message MediaSource {
 message ParticipantVideo {
   string identity = 1;
   bool prefer_screen_share = 2;
+}
+
+message VideoConfig {
+  bool capture_all = 1;
+  repeated VideoSelector selectors = 2;
+}
+
+message VideoSelector {
+  oneof match {
+    string track_id = 1 [(logger.name) = "trackID"];
+    string participant_identity = 2;
+  }
+  string track_name = 3; // Narrows the match to tracks with this name; alone, matches it from any participant
+  bool exclude = 4; // Drop matching tracks, overriding capture_all and other matches
 }
 
 // --- Audio Configuration ---
@@ -124,7 +141,8 @@ message AudioRoute {
     string participant_identity = 2;
     ParticipantInfo.Kind participant_kind = 3;
   }
-
+  string track_name = 5; // Narrows the match to tracks with this name; alone, matches it from any participant
+  bool exclude = 6; // Drop matching tracks, overriding capture_all and other routes
   AudioChannel channel = 4;
 }
 
@@ -146,6 +164,8 @@ message DataSelector {
     string track_id = 1 [(logger.name) = "trackID"];
     string participant_identity = 2;
   }
+  string track_name = 3; // Narrows the match to tracks with this name; alone, matches it from any participant
+  bool exclude = 4; // Drop matching tracks, overriding capture_all and other matches
 }
 
 // --- Encoding ---
@@ -207,11 +227,18 @@ enum EncodedFileType {
   MP4 = 1;
   OGG = 2;
   MP3 = 3;
+  MCAP = 4;  // One channel per captured track
 }
 
 message StreamOutput {
-  StreamProtocol protocol = 1;  // required
-  repeated string urls = 2;     // required
+  StreamProtocol protocol = 1;                                    // required
+  repeated string urls = 2 [(exposure.hide) = HIDE_AGENT_TOOLS];  // urls or destinations required
+  repeated StreamDestination destinations = 3;                    // urls or destinations required
+}
+
+message StreamDestination {
+  string id = 1;   // required
+  string url = 2 [(exposure.hide) = HIDE_AGENT_TOOLS];  // required
 }
 
 enum StreamProtocol {
@@ -242,7 +269,8 @@ message SegmentedFileOutput {
 
 enum SegmentedFileProtocol {
   DEFAULT_SEGMENTED_FILE_PROTOCOL = 0;
-  HLS_PROTOCOL = 1;
+  HLS_PROTOCOL = 1;        // MPEG-TS segments
+  HLS_FMP4_PROTOCOL = 2;   // fragmented MP4 segments
 }
 
 enum SegmentedFileSuffix {
@@ -287,11 +315,11 @@ message StorageConfig {
 }
 
 message S3Upload {
-  string access_key = 1 [(logger.sensitivity) = SENSITIVITY_SECRET];
-  string secret = 2 [(logger.sensitivity) = SENSITIVITY_SECRET];
-  string session_token = 11 [(logger.sensitivity) = SENSITIVITY_SECRET];
+  string access_key = 1 [(logger.sensitivity) = SENSITIVITY_SECRET, (exposure.hide) = HIDE_AGENT_TOOLS];
+  string secret = 2 [(logger.sensitivity) = SENSITIVITY_SECRET, (exposure.hide) = HIDE_AGENT_TOOLS];
+  string session_token = 11 [(logger.sensitivity) = SENSITIVITY_SECRET, (exposure.hide) = HIDE_AGENT_TOOLS];
   string assume_role_arn = 12 [(logger.sensitivity) = SENSITIVITY_PII]; // ARN of the role to assume for file upload. Egress will make an AssumeRole API call using the provided access_key and secret to assume that role. On LiveKit cloud, this is only available on accounts that have the feature enabled
-  string assume_role_external_id = 13 [(logger.sensitivity) = SENSITIVITY_SECRET, (logger.name) = "assumeRoleExternalID"];  // ExternalID to use when assuming role for upload
+  string assume_role_external_id = 13 [(logger.sensitivity) = SENSITIVITY_SECRET, (logger.name) = "assumeRoleExternalID", (exposure.hide) = HIDE_AGENT_TOOLS];  // ExternalID to use when assuming role for upload
   string region = 3;
   string endpoint = 4;
   string bucket = 5;
@@ -306,20 +334,20 @@ message S3Upload {
 
 message GCPUpload {
   // service account credentials serialized in JSON "credentials.json"
-  string credentials = 1 [(logger.sensitivity) = SENSITIVITY_SECRET];
+  string credentials = 1 [(logger.sensitivity) = SENSITIVITY_SECRET, (exposure.hide) = HIDE_AGENT_TOOLS];
   string bucket = 2;
   ProxyConfig proxy = 3;
 }
 
 message AzureBlobUpload {
   string account_name = 1 [(logger.sensitivity) = SENSITIVITY_PII];
-  string account_key = 2 [(logger.sensitivity) = SENSITIVITY_SECRET];
+  string account_key = 2 [(logger.sensitivity) = SENSITIVITY_SECRET, (exposure.hide) = HIDE_AGENT_TOOLS];
   string container_name = 3;
 }
 
 message AliOSSUpload {
-  string access_key = 1 [(logger.sensitivity) = SENSITIVITY_SECRET];
-  string secret = 2 [(logger.sensitivity) = SENSITIVITY_SECRET];
+  string access_key = 1 [(logger.sensitivity) = SENSITIVITY_SECRET, (exposure.hide) = HIDE_AGENT_TOOLS];
+  string secret = 2 [(logger.sensitivity) = SENSITIVITY_SECRET, (exposure.hide) = HIDE_AGENT_TOOLS];
   string region = 3;
   string endpoint = 4;
   string bucket = 5;
@@ -328,7 +356,7 @@ message AliOSSUpload {
 message ProxyConfig {
   string url = 1;
   string username = 2;
-  string password = 3 [(logger.sensitivity) = SENSITIVITY_SECRET];
+  string password = 3 [(logger.sensitivity) = SENSITIVITY_SECRET, (exposure.hide) = HIDE_AGENT_TOOLS];
 }
 
 // --- Control RPCs ---
@@ -430,6 +458,7 @@ message StreamInfo {
   string error = 6;
   int64 last_retry_at = 7;
   uint32 retries = 8;
+  string id = 9;  // StreamDestination.id this stream was started from; empty for plain urls
 }
 
 message FileInfo {
@@ -480,6 +509,28 @@ message AutoTrackEgress {
     AzureBlobUpload azure = 4;
     AliOSSUpload aliOSS = 6;
   }
+}
+
+message ParticipantEgressConfig {
+  bool prefer_screen_share = 1;
+  bool capture_data = 2;  // also record the participant's data tracks
+  oneof encoding {
+    EncodingOptionsPreset preset = 3;
+    EncodingOptions advanced = 4;
+  }
+  repeated Output outputs = 5;
+  StorageConfig storage = 6;
+  repeated WebhookConfig webhooks = 7;
+}
+
+message TrackEgressConfig {
+  oneof encoding {
+    EncodingOptionsPreset preset = 1;
+    EncodingOptions advanced = 2;
+  }
+  repeated Output outputs = 3;
+  StorageConfig storage = 4;
+  repeated WebhookConfig webhooks = 5;
 }
 
 // --- Replay Export (message only — RPC defined in cloud_replay.proto) ---
@@ -634,6 +685,7 @@ message UpdateStreamRequest {
   string egress_id = 1 [(logger.name) = "egressID"];
   repeated string add_output_urls = 2;
   repeated string remove_output_urls = 3;
+  repeated StreamDestination add_destinations = 4;
 }
 
 message StreamInfoList {

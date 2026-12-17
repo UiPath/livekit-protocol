@@ -19,8 +19,10 @@ import (
 	"net/netip"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dennwc/iters"
 	"google.golang.org/protobuf/proto"
@@ -1163,27 +1165,37 @@ func TestEvaluateDispatchRule_RespectsRuleMediaTimeout(t *testing.T) {
 	require.Equal(t, 5*time.Minute, res.Media.MediaTimeout.AsDuration())
 }
 
-func TestMatchIP(t *testing.T) {
+func TestParseIPMask(t *testing.T) {
 	cases := []struct {
-		addr  string
-		mask  string
-		valid bool
-		exp   bool
+		mask string
+		exp  string // empty if not an IP mask
 	}{
-		{addr: "192.168.0.10", mask: "192.168.0.10", valid: true, exp: true},
-		{addr: "192.168.0.10", mask: "192.168.0.11", valid: true, exp: false},
-		{addr: "192.168.0.10", mask: "192.168.0.0/24", valid: true, exp: true},
-		{addr: "192.168.0.10", mask: "192.168.0.10/0", valid: true, exp: true},
-		{addr: "192.168.0.10", mask: "192.170.0.0/24", valid: true, exp: false},
+		{mask: "192.168.0.10", exp: "192.168.0.10/32"},
+		{mask: "192.168.0.0/24", exp: "192.168.0.0/24"},
+		{mask: "2001:db8::1", exp: "2001:db8::1/128"},
+		{mask: "[2001:db8::1]", exp: "2001:db8::1/128"},
+		{mask: "[2001:db8::]/32", exp: "2001:db8::/32"},
+		{mask: "[::]", exp: "::/128"},
+		{mask: "[::]/0", exp: "::/0"},
+
+		// Not IP masks: treated as hostnames.
+		{mask: "sip.example.com"},
+		{mask: "sip.example.com/24"},
+		{mask: "192.168.0.10/33"},
+		{mask: "192.168.0.10/"},
+		{mask: "[192.168.0.10"},
+		{mask: "[2001:db8::1]:5060"},
+		{mask: "[[2001:db8::1]]"},
 	}
 	for _, c := range cases {
 		t.Run(c.mask, func(t *testing.T) {
-			ip, err := netip.ParseAddr(c.addr)
-			require.NoError(t, err)
-			got := isValidMask(c.mask)
-			require.Equal(t, c.valid, got)
-			got = matchAddrMask(ip, c.mask)
-			require.Equal(t, c.exp, got)
+			pref, ok := parseIPMask(c.mask)
+			if c.exp == "" {
+				require.False(t, ok)
+				return
+			}
+			require.True(t, ok)
+			require.Equal(t, netip.MustParsePrefix(c.exp), pref)
 		})
 	}
 }
@@ -1281,11 +1293,152 @@ func TestMatchMasks(t *testing.T) {
 			},
 			exp: true,
 		},
+		{
+			name: "ip spoofed in from host",
+			addr: "203.0.113.5",
+			host: "192.168.0.10",
+			masks: []string{
+				"192.168.0.10",
+			},
+			exp: false,
+		},
+		{
+			name: "ip range spoofed in from host",
+			addr: "203.0.113.5",
+			host: "192.168.0.0/24",
+			masks: []string{
+				"192.168.0.0/24",
+			},
+			exp: false,
+		},
+		{
+			name: "ipv6 spoofed in from host",
+			addr: "203.0.113.5",
+			host: "[2001:db8::1]",
+			masks: []string{
+				"[2001:db8::1]",
+			},
+			exp: false,
+		},
+		{
+			name: "ipv6 bracketed",
+			addr: "2001:db8::1",
+			host: "sip.example.com",
+			masks: []string{
+				"[2001:db8::1]",
+			},
+			exp: true,
+		},
+		{
+			name: "ipv6 bracketed range",
+			addr: "2001:db8::1",
+			masks: []string{
+				"[2001:db8::]/32",
+			},
+			exp: true,
+		},
+		{
+			name: "ip matches source, from host differs",
+			addr: "192.168.0.10",
+			host: "sip.example.com",
+			masks: []string{
+				"192.168.0.10",
+			},
+			exp: true,
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			got := matchAddrMasks(c.addr, c.host, c.masks)
 			require.Equal(t, c.exp, got)
+		})
+	}
+}
+
+func TestMatchMasksStrict(t *testing.T) {
+	cases := []struct {
+		name  string
+		addr  string
+		masks []string
+		exp   bool
+	}{
+		{name: "no masks", addr: "192.168.0.10", masks: nil, exp: true},
+		{name: "empty masks", addr: "192.168.0.10", masks: []string{}, exp: true},
+		{name: "no masks, invalid source", addr: "", masks: nil, exp: true},
+		{name: "single ip", addr: "192.168.0.10", masks: []string{"192.168.0.10"}, exp: true},
+		{name: "wrong ip", addr: "192.168.0.10", masks: []string{"192.168.0.11"}, exp: false},
+		{name: "ip mask", addr: "192.168.0.10", masks: []string{"192.168.0.0/24"}, exp: true},
+		{name: "unmasked cidr", addr: "192.168.0.10", masks: []string{"192.168.0.1/24"}, exp: true},
+		{name: "wrong mask", addr: "192.168.0.10", masks: []string{"192.168.1.0/24"}, exp: false},
+		{name: "ipv6", addr: "2001:db8::1", masks: []string{"2001:db8::1"}, exp: true},
+		{name: "ipv6 mask", addr: "2001:db8::1", masks: []string{"2001:db8::/32"}, exp: true},
+		{name: "ipv4 mapped source", addr: "::ffff:192.168.0.10", masks: []string{"192.168.0.0/24"}, exp: true},
+		{name: "ipv4 source, ipv6 mask", addr: "192.168.0.10", masks: []string{"::/0"}, exp: false},
+		{name: "invalid source", addr: "", masks: []string{"0.0.0.0/0"}, exp: false},
+		{name: "unparseable source", addr: "sip.example.com", masks: []string{"0.0.0.0/0"}, exp: false},
+		{name: "valid after invalid", addr: "192.168.0.10", masks: []string{"sip.example.com", "192.168.0.0/24"}, exp: true},
+
+		// Entries that fail inbound trunk validation never match.
+		{name: "hostname", addr: "192.168.0.10", masks: []string{"sip.example.com"}, exp: false},
+		{name: "wildcard", addr: "192.168.0.10", masks: []string{"*"}, exp: false},
+		{name: "wildcard domain", addr: "192.168.0.10", masks: []string{"*.example.com"}, exp: false},
+		{name: "empty entry", addr: "192.168.0.10", masks: []string{""}, exp: false},
+		{name: "comma separated", addr: "192.168.0.10", masks: []string{"192.168.0.10,192.168.0.11"}, exp: false},
+		{name: "space separated", addr: "192.168.0.10", masks: []string{"192.168.0.10 192.168.0.11"}, exp: false},
+		{name: "with port", addr: "192.168.0.10", masks: []string{"192.168.0.10:5060"}, exp: false},
+		{name: "truncated ip", addr: "192.168.0.10", masks: []string{"192.168.0"}, exp: false},
+		{name: "url", addr: "192.168.0.10", masks: []string{"sip://192.168.0.10"}, exp: false},
+		{name: "ipv6 bracketed", addr: "2001:db8::1", masks: []string{"[2001:db8::1]"}, exp: false},
+		{name: "ipv6 bracketed range", addr: "2001:db8::1", masks: []string{"[2001:db8::]/32"}, exp: false},
+		{name: "ipv6 zone", addr: "fe80::1", masks: []string{"fe80::1%eth0"}, exp: false},
+		{name: "ipv4 mapped entry", addr: "192.168.0.10", masks: []string{"::ffff:192.168.0.10"}, exp: false},
+		{name: "ipv4 mapped entry range", addr: "::ffff:192.168.0.10", masks: []string{"::ffff:192.168.0.0/120"}, exp: false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := matchAddrMasksStrict(c.addr, c.masks)
+			require.Equal(t, c.exp, got)
+		})
+	}
+}
+
+func TestMatchTrunkStrictAddresses(t *testing.T) {
+	call := &rpc.SIPCall{
+		SourceIp: "203.0.113.5",
+		From:     &livekit.SIPUri{User: sipNumber1, Host: "sip.example.com"},
+		To:       &livekit.SIPUri{User: sipNumber2},
+	}
+	for _, c := range []struct {
+		name    string
+		allowed []string
+		exp     bool
+	}{
+		{name: "no list", allowed: nil, exp: true},
+		{name: "source ip", allowed: []string{"203.0.113.5"}, exp: true},
+		{name: "source range", allowed: []string{"203.0.113.0/24"}, exp: true},
+		{name: "other ip", allowed: []string{"198.51.100.1"}, exp: false},
+		{name: "from host", allowed: []string{"sip.example.com"}, exp: false},
+		{name: "only invalid entries", allowed: []string{"*", "*.example.com"}, exp: false},
+		{name: "ip with port", allowed: []string{"203.0.113.5:5060"}, exp: false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			trunk := &livekit.SIPInboundTrunkInfo{SipTrunkId: "aaa", Numbers: []string{sipNumber2}, AllowedAddresses: c.allowed}
+
+			var filtered []TrunkFilteredReason
+			got, err := MatchTrunkIter(iters.Slice([]*livekit.SIPInboundTrunkInfo{trunk}), call,
+				WithStrictAddressMatching(),
+				WithTrunkFiltered(func(_ *livekit.SIPInboundTrunkInfo, reason TrunkFilteredReason) bool {
+					filtered = append(filtered, reason)
+					return false
+				}),
+			)
+			require.NoError(t, err)
+			require.Equal(t, c.exp, got != nil)
+			if c.exp {
+				require.Empty(t, filtered)
+			} else {
+				require.Equal(t, []TrunkFilteredReason{TrunkFilteredSourceAddressDisallowed}, filtered)
+			}
 		})
 	}
 }
@@ -1424,6 +1577,217 @@ func TestMatchTrunkDetailed(t *testing.T) {
 				require.Equal(t, c.expMatchType, result.MatchType)
 				require.Equal(t, c.expDefaultCount, result.DefaultTrunkCount)
 			}
+		})
+	}
+}
+
+func TestEvaluateDispatchRuleAgentSplit(t *testing.T) {
+	newReq := func() *rpc.EvaluateSIPDispatchRulesRequest {
+		return &rpc.EvaluateSIPDispatchRulesRequest{
+			SipCallId:     "call-id",
+			CallingNumber: "+11112222",
+			CallingHost:   "sip.example.com",
+			CalledNumber:  "+3333",
+		}
+	}
+	tr := &livekit.SIPInboundTrunkInfo{SipTrunkId: "trunk"}
+	newSplit := func(weights map[string]uint32, order ...string) *livekit.SIPAgentSplit {
+		split := &livekit.SIPAgentSplit{}
+		for _, name := range order {
+			split.Targets = append(split.Targets, &livekit.SIPAgentSplitTarget{
+				Agent:  &livekit.RoomAgentDispatch{AgentName: name, Deployment: "dep-" + name, Metadata: "meta-" + name},
+				Weight: weights[name],
+			})
+		}
+		return split
+	}
+
+	t.Run("no split keeps room config", func(t *testing.T) {
+		conf := &livekit.RoomConfiguration{
+			Agents: []*livekit.RoomAgentDispatch{{AgentName: "a"}, {AgentName: "b"}},
+		}
+		d := &livekit.SIPDispatchRuleInfo{
+			SipDispatchRuleId: "rule",
+			Rule:              newDirectDispatch("room", ""),
+			RoomConfig:        conf,
+		}
+		res, err := EvaluateDispatchRule("p_123", tr, d, newReq())
+		require.NoError(t, err)
+		prototest.Equals(t, conf, res.RoomConfig)
+	})
+
+	t.Run("one agent for each call", func(t *testing.T) {
+		d := &livekit.SIPDispatchRuleInfo{
+			SipDispatchRuleId: "rule",
+			Rule:              newDirectDispatch("room", ""),
+			RoomConfig:        &livekit.RoomConfiguration{EmptyTimeout: 30},
+			AgentSplit:        newSplit(map[string]uint32{"a": 90, "b": 10}, "a", "b"),
+		}
+		// EvaluateDispatchRule upgrades the rule in place. Upgrade first, so that
+		// the check below only finds changes from the split.
+		d.Upgrade()
+		orig := proto.CloneOf(d)
+
+		const calls = 20000
+		counts := make(map[string]int)
+		for range calls {
+			res, err := EvaluateDispatchRule("p_123", tr, d, newReq())
+			require.NoError(t, err)
+			require.Len(t, res.RoomConfig.Agents, 1)
+			agent := res.RoomConfig.Agents[0]
+			// The other fields of the target and of the room config stay as they are.
+			require.Equal(t, "dep-"+agent.AgentName, agent.Deployment)
+			require.Equal(t, "meta-"+agent.AgentName, agent.Metadata)
+			require.EqualValues(t, 30, res.RoomConfig.EmptyTimeout)
+			counts[agent.AgentName]++
+		}
+		// Expected 10% for b. The limits are more than 10 standard deviations away.
+		require.InDelta(t, calls/10, counts["b"], calls/40)
+		require.Equal(t, calls, counts["a"]+counts["b"])
+		// The rule itself must not change.
+		prototest.Equals(t, orig, d)
+	})
+
+	t.Run("split without room config", func(t *testing.T) {
+		d := &livekit.SIPDispatchRuleInfo{
+			SipDispatchRuleId: "rule",
+			Rule:              newDirectDispatch("room", ""),
+			AgentSplit:        newSplit(map[string]uint32{"a": 1}, "a"),
+		}
+		res, err := EvaluateDispatchRule("p_123", tr, d, newReq())
+		require.NoError(t, err)
+		require.Len(t, res.RoomConfig.GetAgents(), 1)
+		require.Equal(t, "a", res.RoomConfig.Agents[0].AgentName)
+		require.Nil(t, d.RoomConfig)
+	})
+
+	t.Run("zero total weight is ignored", func(t *testing.T) {
+		conf := &livekit.RoomConfiguration{Agents: []*livekit.RoomAgentDispatch{{AgentName: "x"}}}
+		d := &livekit.SIPDispatchRuleInfo{
+			SipDispatchRuleId: "rule",
+			Rule:              newDirectDispatch("room", ""),
+			RoomConfig:        conf,
+			AgentSplit:        newSplit(map[string]uint32{"a": 0}, "a"),
+		}
+		res, err := EvaluateDispatchRule("p_123", tr, d, newReq())
+		require.NoError(t, err)
+		prototest.Equals(t, conf, res.RoomConfig)
+	})
+}
+
+func TestEvaluateDispatchRuleLongNumber(t *testing.T) {
+	// Some carriers put long data in the user part of the From URI.
+	long := "+15551234567&&" + strings.Repeat("a1b2c3d4", 30)
+	tr := &livekit.SIPInboundTrunkInfo{SipTrunkId: "trunk"}
+	eval := func(t *testing.T, rule *livekit.SIPDispatchRule, from, to string, opts ...EvaluateDispatchRuleOpt) string {
+		t.Helper()
+		res, err := EvaluateDispatchRule("p_123", tr, &livekit.SIPDispatchRuleInfo{SipDispatchRuleId: "rule", Rule: rule}, &rpc.EvaluateSIPDispatchRulesRequest{
+			SipCallId:     "call-id",
+			CallingNumber: from,
+			CallingHost:   "sip.example.com",
+			CalledNumber:  to,
+		}, opts...)
+		require.NoError(t, err)
+		require.Equal(t, rpc.SIPDispatchResult_ACCEPT, res.Result)
+		return res.RoomName
+	}
+	individual := func(pref string, noRandom bool) *livekit.SIPDispatchRule {
+		return &livekit.SIPDispatchRule{Rule: &livekit.SIPDispatchRule_DispatchRuleIndividual{
+			DispatchRuleIndividual: &livekit.SIPDispatchRuleIndividual{RoomPrefix: pref, NoRandomness: noRandom},
+		}}
+	}
+	callee := func(pref string, random bool) *livekit.SIPDispatchRule {
+		return &livekit.SIPDispatchRule{Rule: &livekit.SIPDispatchRule_DispatchRuleCallee{
+			DispatchRuleCallee: &livekit.SIPDispatchRuleCallee{RoomPrefix: pref, Randomize: random},
+		}}
+	}
+
+	t.Run("short number is not changed", func(t *testing.T) {
+		require.Equal(t, "pref_+15551234567", eval(t, individual("pref", true), "+15551234567", "+3333"))
+		require.Equal(t, "pref_+3333", eval(t, callee("pref", false), "+15551234567", "+3333"))
+	})
+	t.Run("individual", func(t *testing.T) {
+		room := eval(t, individual("pref", false), long, "+3333")
+		require.LessOrEqual(t, len(room), DefaultMaxRoomNameLength)
+		require.True(t, strings.HasPrefix(room, "pref_+15551234567&&"), room)
+	})
+	t.Run("individual without randomness", func(t *testing.T) {
+		room := eval(t, individual("pref", true), long, "+3333")
+		require.Len(t, room, DefaultMaxRoomNameLength)
+		// The same caller gets the same room, and a different caller a different one.
+		require.Equal(t, room, eval(t, individual("pref", true), long, "+3333"))
+		require.NotEqual(t, room, eval(t, individual("pref", true), long+"x", "+3333"))
+	})
+	t.Run("callee", func(t *testing.T) {
+		room := eval(t, callee("pref", true), "+15551234567", long)
+		require.LessOrEqual(t, len(room), DefaultMaxRoomNameLength)
+		require.True(t, strings.HasPrefix(room, "pref_+15551234567&&"), room)
+	})
+	t.Run("custom limit", func(t *testing.T) {
+		room := eval(t, individual("pref", true), long, "+3333", WithMaxRoomNameLength(64))
+		require.Len(t, room, 64)
+		require.True(t, strings.HasPrefix(room, "pref_+15551234567&&"), room)
+	})
+	t.Run("no limit", func(t *testing.T) {
+		require.Equal(t, "pref_"+long, eval(t, individual("pref", true), long, "+3333", WithMaxRoomNameLength(0)))
+	})
+	t.Run("multi-byte characters", func(t *testing.T) {
+		room := eval(t, individual("", true), strings.Repeat("é", 200), "+3333")
+		require.LessOrEqual(t, len(room), DefaultMaxRoomNameLength)
+		require.True(t, utf8.ValidString(room))
+	})
+}
+
+func TestSIPMatchDispatchRuleNormalizedNumbers(t *testing.T) {
+	trunk := &livekit.SIPInboundTrunkInfo{SipTrunkId: sipTrunkID1}
+	cases := []struct {
+		name    string
+		rule    *livekit.SIPDispatchRuleInfo
+		calling string
+		called  string
+		match   bool
+	}{
+		{
+			name:    "numbers e164, called without plus",
+			rule:    &livekit.SIPDispatchRuleInfo{TrunkIds: []string{sipTrunkID1}, Numbers: []string{"+12165004656"}},
+			calling: "+15550001111",
+			called:  "12165004656",
+			match:   true,
+		},
+		{
+			name:    "numbers without plus, called e164",
+			rule:    &livekit.SIPDispatchRuleInfo{TrunkIds: []string{sipTrunkID1}, Numbers: []string{"12165004656"}},
+			calling: "+15550001111",
+			called:  "+12165004656",
+			match:   true,
+		},
+		{
+			name:    "inbound numbers e164, calling without plus",
+			rule:    &livekit.SIPDispatchRuleInfo{TrunkIds: []string{sipTrunkID1}, InboundNumbers: []string{"+15550001111"}},
+			calling: "15550001111",
+			called:  "+12165004656",
+			match:   true,
+		},
+		{
+			name:    "different number",
+			rule:    &livekit.SIPDispatchRuleInfo{TrunkIds: []string{sipTrunkID1}, Numbers: []string{"+12165004657"}},
+			calling: "+15550001111",
+			called:  "12165004656",
+			match:   false,
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			c.rule.SipDispatchRuleId = "rule"
+			c.rule.Rule = newDirectDispatch("room", "")
+			req := &rpc.EvaluateSIPDispatchRulesRequest{CallingNumber: c.calling, CalledNumber: c.called}
+			got, err := MatchDispatchRuleIter(trunk, iters.Slice([]*livekit.SIPDispatchRuleInfo{c.rule}), req)
+			if !c.match {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, c.rule, got)
 		})
 	}
 }
